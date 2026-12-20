@@ -64,7 +64,7 @@ input,select{font-size:16px;color:var(--ink);background:#151210;border:1px solid
 .ctrl .wide{flex:1;min-height:56px;font-size:19px}
 </style>
 <section id="v-run" class="view">
-  <div class="top"><b>RUN <span>DJ</span></b><span id="pPhase" class="pill">待機</span><span id="pGps" class="pill">GPS –</span><span id="pMot" class="pill">センサー –</span></div>
+  <div class="top"><b>RUN <span>DJ</span> <small class="mute" style="font-size:12px">v7</small></b><span id="pPhase" class="pill">待機</span><span id="pGps" class="pill">GPS –</span><span id="pMot" class="pill">センサー –</span></div>
   <div class="seg" id="modeSeg" role="group" aria-label="モード"><button data-m="run">ラン</button><button data-m="walk">ウォーク</button></div>
   <div class="stats">
     <div class="stat"><label id="lTime">ランニング時間</label><div id="sTime" class="num">0:00</div><small id="sElapsed">経過 0:00</small></div>
@@ -157,6 +157,7 @@ td .tag{font-size:12px}
   <h2>設定</h2>
   <div id="setForm"></div>
   <p class="mute small">設定はこのブラウザに保存されます。</p>
+  <p class="mute small">RUN DJ バージョン 7（2026/12/20）</p>
 </section>
 
 <style>
@@ -521,6 +522,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 
 $('bStart').addEventListener('click',async()=>{
  if(R.active)return;
+ try{document.activeElement&&document.activeElement.blur&&document.activeElement.blur()}catch(e){}
  if(!songs.some(s=>s.bpm>0)){msg('先に「曲」タブで曲を追加して、BPMを設定してください');return}
  getCtx();ctx.resume&&ctx.resume();
  if(!decks.length||decksStable!==S.xfade){decks.forEach(d=>d.a.pause());decks=[makeDeck(),makeDeck()];decksStable=S.xfade}
