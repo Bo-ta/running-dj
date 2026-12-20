@@ -65,7 +65,7 @@ input,select{font-size:16px;color:var(--ink);background:#151210;border:1px solid
 .ctrl .wide{flex:1;min-height:56px;font-size:19px}
 </style>
 <section id="v-run" class="view">
-  <div class="top"><b>RUN <span>DJ</span> <small class="mute" style="font-size:12px">v8</small></b><span id="pPhase" class="pill">待機</span><span id="pGps" class="pill">GPS –</span><span id="pMot" class="pill">センサー –</span></div>
+  <div class="top"><b>RUN <span>DJ</span> <small class="mute" style="font-size:12px">v9</small></b><span id="pPhase" class="pill">待機</span><span id="pGps" class="pill">GPS –</span><span id="pMot" class="pill">センサー –</span></div>
   <div class="seg" id="modeSeg" role="group" aria-label="モード"><button data-m="run">ラン</button><button data-m="walk">ウォーク</button></div>
   <div class="stats">
     <div class="stat"><label id="lTime">ランニング時間</label><div id="sTime" class="num">0:00</div><small id="sElapsed">経過 0:00</small></div>
@@ -159,7 +159,7 @@ td .tag{font-size:12px}
   <h2>設定</h2>
   <div id="setForm"></div>
   <p class="mute small">設定はこのブラウザに保存されます。</p>
-  <p class="mute small">RUN DJ バージョン 8（2026/12/20）</p>
+  <p class="mute small">RUN DJ バージョン 9（2026/12/20）</p>
 </section>
 
 <style>
@@ -206,8 +206,8 @@ const FIELDS=[
  ['kmChime','1kmごとにチャイム','check',''],
  ['voice','1kmごとにラップを読み上げ','check',''],
  ['kmSwitch','1kmごとに曲を替える','check',''],
- ['xfade','曲をフェードでつなぐ','check','オンで3秒かけて曲を入れ替えます。音が途切れるときはオフにしてください'],
- ['stable','速さを段階的に変える（iPhone向け）','check','オンにすると、曲の速さを1%刻みで5秒おきに変えます。音が途切れにくくなります'],
+ ['xfade','曲をフェードでつなぐ','check','オンにすると、曲をメモリに読み込んで再生する方式に切り替わり、3秒かけて曲を入れ替えます。曲の切り替えに1〜2秒かかります。電池の減りが少し増えます'],
+ ['stable','速さを段階的に変える（iPhone向け）','check','フェードがオフのときだけ効きます。曲の速さを1%刻みで5秒おきに変え、音が途切れにくくします'],
  ['diag','診断表示','check','曲の速さが変わった記録を走る画面に表示します（不具合の調査用）'],
  ['sim','シミュレーションモード','check','家で試す用。GPSとセンサーの代わりにスライダーで動かします'],
 ];
@@ -381,19 +381,66 @@ $('libList').addEventListener('change',e=>{
 });
 
 /* ---------- 音の再生（2デッキでクロスフェード） ---------- */
-let ctx=null,master=null,decks=[],cur=-1,decksStable=null;
+let ctx=null,master=null,decks=[],cur=-1;
 function getCtx(){if(!ctx){ctx=new (window.AudioContext||window.webkitAudioContext)();master=ctx.createGain();master.connect(ctx.destination)}return ctx}
 function silentWav(){const n=800,b=new ArrayBuffer(44+n*2),v=new DataView(b);const w=(o,s)=>[...s].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));
  w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,8000,true);v.setUint32(28,16000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
  let s='';new Uint8Array(b).forEach(x=>s+=String.fromCharCode(x));return 'data:audio/wav;base64,'+btoa(s)}
 const SILENT=silentWav();
+/* ---------- フェード用の再生エンジン ----------
+   曲をメモリに読み込み、Web Audioだけで再生する。速さは再生レートで変え、
+   ずれた音程はSoundTouch（AudioWorklet）で元に戻す。iPhoneでも音が揺れにくい。 */
+let engine='el',wkReady=false;
+const WK_URLS=['./soundtouch-processor.js','https://cdn.jsdelivr.net/npm/@soundtouchjs/audio-worklet@2.1.1/.dist/soundtouch-processor.js'];
+async function ensureWorklet(){
+ if(wkReady)return true;if(!ctx||!ctx.audioWorklet)return false;
+ for(const u of WK_URLS){try{await ctx.audioWorklet.addModule(u);wkReady=true;dlog('フェード用の部品を読み込み：'+(u.startsWith('.')?'同じ場所':'ネット'));return true}catch(e){}}
+ return false;
+}
+class WAPlayer{
+ constructor(out){this.out=out;this.buf=null;this.node=null;this.st=null;this._rate=1;this._pos=0;this._t0=0;this._src='';this.tok=0;this.L={};this.under=0;this.preservesPitch=true}
+ addEventListener(t,f){(this.L[t]=this.L[t]||[]).push(f)}
+ emit(t){(this.L[t]||[]).forEach(f=>{try{f({type:t})}catch(e){}})}
+ get duration(){return this.buf?this.buf.duration:NaN}
+ get currentTime(){return this.node?this._pos+(ctx.currentTime-this._t0)*this._rate:this._pos}
+ set currentTime(v){}
+ get src(){return this._src}
+ set src(u){this.tok++;this._stop();this._src=u;this.buf=null;this._pos=0}
+ get playbackRate(){return this._rate}
+ set defaultPlaybackRate(r){if(!this.node)this._rate=r}
+ set playbackRate(r){
+  if(this.node){this._pos=this.currentTime;this._t0=ctx.currentTime;const t=ctx.currentTime;
+   this.node.playbackRate.setTargetAtTime(r,t,0.25);this.st.parameters.get('playbackRate').setTargetAtTime(r,t,0.25)}
+  this._rate=r;this.emit('ratechange');
+ }
+ async play(){
+  const tok=++this.tok;
+  if(!this.buf){const ab=await (await fetch(this._src)).arrayBuffer();
+   const b=await new Promise((res,rej)=>ctx.decodeAudioData(ab,res,rej));if(tok!==this.tok)return;this.buf=b}
+  if(tok!==this.tok)return;
+  this._stop();
+  const n=ctx.createBufferSource();n.buffer=this.buf;n.playbackRate.value=this._rate;
+  const st=new AudioWorkletNode(ctx,'soundtouch-processor',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],processorOptions:{sampleBufferType:'circular'}});
+  st.parameters.get('playbackRate').value=this._rate;
+  st.port.onmessage=e=>{if(e.data&&e.data.type==='metrics')this.under=e.data.underrunCount};
+  n.connect(st);st.connect(this.out);
+  n.onended=()=>{if(this.node===n){this._pos=this.duration;this._clear();this.emit('ended')}};
+  n.start(0,Math.min(this._pos,Math.max(0,this.buf.duration-0.1)));this._t0=ctx.currentTime;this.node=n;this.st=st;
+  this.emit('playing');
+ }
+ pause(){if(this.node)this._pos=this.currentTime;this._stop()}
+ _clear(){const n=this.node,st=this.st;this.node=null;this.st=null;try{n&&n.disconnect()}catch(e){}try{st&&st.disconnect()}catch(e){}}
+ _stop(){if(this.node){const n=this.node;n.onended=null;try{n.stop()}catch(e){}this._clear()}}
+}
 function makeDeck(){
- const a=new Audio();a.preload='auto';a.preservesPitch=true;a.webkitPreservesPitch=true;a.playsInline=true;
- let g=null;if(S.xfade){g=ctx.createGain();g.gain.value=0;ctx.createMediaElementSource(a).connect(g);g.connect(master)}
- const d={a,g,url:null,song:null,eff:0,ending:false,lastRate:0,n:'デッキ'+(decks.length+1)};
+ let a,g=null;
+ if(engine==='wa'){g=ctx.createGain();g.gain.value=0;g.connect(master);a=new WAPlayer(g)}
+ else{a=new Audio();a.preload='auto';a.preservesPitch=true;a.webkitPreservesPitch=true;a.playsInline=true}
+ const d={a,g,url:null,song:null,eff:0,ending:false,lastRate:0,n:'デッキ'};
  a.addEventListener('ended',()=>{if(R.active&&decks[cur]===d&&!d.ending){d.ending=true;nextSong(contReason(nowS()))}});
  const fix=ev=>{if(d.rate&&Math.abs(a.playbackRate-d.rate)>0.002){dlog(`${d.n} ${ev.type}で速さ${a.playbackRate.toFixed(3)}→戻す${d.rate.toFixed(3)}`);a.playbackRate=d.rate}};
- a.addEventListener('ratechange',()=>dlog(`${d.n} 速さが${a.playbackRate.toFixed(3)}に（狙い${(d.rate||1).toFixed(3)}）`));a.addEventListener('loadedmetadata',fix);a.addEventListener('playing',fix);
+ if(engine!=='wa')a.addEventListener('ratechange',()=>dlog(`${d.n} 速さが${a.playbackRate.toFixed(3)}に（狙い${(d.rate||1).toFixed(3)}）`));
+ a.addEventListener('loadedmetadata',fix);a.addEventListener('playing',fix);
  return d;
 }
 function effBpm(b,t){const c=[b,b*2,b/2];if(S.x15)c.push(b*1.5,b/1.5);return c.reduce((x,y)=>Math.abs(Math.log(t/y))<Math.abs(Math.log(t/x))?y:x)}
@@ -411,10 +458,14 @@ function startTrack(song,reason,target,gain=1){
   if(nd.url)URL.revokeObjectURL(nd.url);
   nd.url=URL.createObjectURL(song.blob);nd.a.src=nd.url;
   nd.a.defaultPlaybackRate=r;nd.a.playbackRate=r;
-  if(!nd.g){if(od&&od.song&&od!==nd)od.a.pause()}
-  else{const t=ctx.currentTime;nd.g.gain.cancelScheduledValues(t);nd.g.gain.setValueAtTime(0,t);nd.g.gain.linearRampToValueAtTime(gain,t+3);
-   if(od&&od.song&&od!==nd){const os2=od.song;od.g.gain.cancelScheduledValues(t);od.g.gain.setValueAtTime(od.g.gain.value,t);od.g.gain.linearRampToValueAtTime(0,t+3);setTimeout(()=>{if(od.song===os2&&decks[cur]!==od)od.a.pause()},3300)}}
-  nd.a.play().catch(err=>msg('再生できませんでした：'+err.message));
+  if(nd.g){const t=ctx.currentTime;nd.g.gain.cancelScheduledValues(t);nd.g.gain.setValueAtTime(0,t)}
+  /* 新しい曲が鳴り始めてから、前の曲と入れ替える */
+  Promise.resolve(nd.a.play()).then(()=>{
+   if(decks[cur]!==nd||nd.song!==song)return;
+   if(!nd.g){if(od&&od.song&&od!==nd)od.a.pause();return}
+   const t=ctx.currentTime;nd.g.gain.cancelScheduledValues(t);nd.g.gain.setValueAtTime(0,t);nd.g.gain.linearRampToValueAtTime(gain,t+3);
+   if(od&&od.song&&od!==nd){const os2=od.song;od.g.gain.cancelScheduledValues(t);od.g.gain.setValueAtTime(od.g.gain.value,t);od.g.gain.linearRampToValueAtTime(0,t+3);setTimeout(()=>{if(od.song===os2&&decks[cur]!==od)od.a.pause()},3300)}
+  }).catch(err=>msg('再生できませんでした：'+err.message));
  }catch(err){msg('曲の切り替えでエラー：'+err.message)}
  if('mediaSession' in navigator&&window.MediaMetadata){try{navigator.mediaSession.metadata=new MediaMetadata({title:song.title,artist:song.artist,album:'RUN DJ'})}catch(e){}}
 }
@@ -531,11 +582,16 @@ $('bStart').addEventListener('click',async()=>{
  try{document.activeElement&&document.activeElement.blur&&document.activeElement.blur()}catch(e){}
  if(!songs.some(s=>s.bpm>0)){msg('先に「曲」タブで曲を追加して、BPMを設定してください');return}
  getCtx();ctx.resume&&ctx.resume();
- if(!decks.length||decksStable!==S.xfade){decks.forEach(d=>d.a.pause());decks=[makeDeck(),makeDeck()];decks.forEach((d,i)=>d.n='デッキ'+(i+1));decksStable=S.xfade}
- decks.forEach(d=>{d.a.src=SILENT;d.a.play().catch(()=>{})});
+ /* iPhoneで音を出せるように、タップの中で一度鳴らしておく */
+ {const u=new Audio(SILENT);u.play().catch(()=>{})}
  if(prevAudio){prevAudio.pause();prevAudio=null}
  if(!S.sim&&window.DeviceMotionEvent&&typeof DeviceMotionEvent.requestPermission==='function'){
   try{const r=await DeviceMotionEvent.requestPermission();if(r!=='granted')msg('モーションセンサーが許可されていません。ピッチはGPSの速さだけで判断します')}catch(e){}}
+ const want=S.xfade?'wa':'el';
+ if(want==='wa'&&!(await ensureWorklet())){msg('フェード用の部品を読み込めなかったので、フェードなしで再生します（ネットにつながった状態でもう一度試してください）')}
+ const eng=want==='wa'&&wkReady?'wa':'el';
+ if(eng!==engine||!decks.length){decks.forEach(d=>{try{d.a.pause()}catch(e){}});engine=eng;decks=[makeDeck(),makeDeck()];decks.forEach((d,i)=>d.n='デッキ'+(i+1))}
+ if(engine==='el')decks.forEach(d=>{d.a.src=SILENT;d.a.play().catch(()=>{})});
  R=newRun();cur=-1;
  if(!S.sim){
   window.addEventListener('devicemotion',onMotion);
@@ -611,7 +667,7 @@ function follow(dt,now){
  if(R.paused||!R.cadSm)return;
  const want=targetBpm(now)/d.eff,cl=clamp(want,1-lim(),1+lim()),step=0.006*Math.min(dt,3);
  let nr=rate;
- if(S.stable){if(Math.abs(cl-rate)>=0.01&&now-d.lastRate>=5){nr=Math.round(cl*100)/100;dlog(`${d.n} 調整 ${rate.toFixed(2)}→${nr.toFixed(2)}（ピッチ${Math.round(R.cadSm)}）`);d.rate=nr;d.a.playbackRate=nr;d.lastRate=now}}
+ if(S.stable&&engine!=='wa'){if(Math.abs(cl-rate)>=0.01&&now-d.lastRate>=5){nr=Math.round(cl*100)/100;dlog(`${d.n} 調整 ${rate.toFixed(2)}→${nr.toFixed(2)}（ピッチ${Math.round(R.cadSm)}）`);d.rate=nr;d.a.playbackRate=nr;d.lastRate=now}}
  else{nr=rate+clamp(cl-rate,-step,step);if(Math.abs(nr-rate)>0.002){d.rate=nr;d.a.playbackRate=nr}}
  if(e){e.sum+=d.eff*nr;e.n++}
  if(R.cad>0&&Math.abs(want-1)>lim()+0.01)R.drift+=dt;else R.drift=0;
@@ -659,7 +715,7 @@ function render(){
  if(R.active&&P('goalKm')>0&&!R.goalDone)ev.push(`ゴールまで ${Math.max(0,P('goalKm')-mainD()/1000).toFixed(2)} km`);
  $('nextEv').innerHTML=ev.join('　/　');
  $('diag').hidden=!S.diag;
- if(S.diag){const d2=decks[cur];$('diag').textContent=`フェード:${S.xfade?'オン':'オフ'} 段階:${S.stable?'オン':'オフ'} 音程維持:${d2?String(d2.a.preservesPitch??d2.a.webkitPreservesPitch):'-'}\n今の速さ:${d2?d2.a.playbackRate.toFixed(3):'-'} 狙い:${d2&&d2.rate?d2.rate.toFixed(3):'-'}\n`+DG.slice().reverse().join('\n')}
+ if(S.diag){const d2=decks[cur];$('diag').textContent=`再生方式:${engine==='wa'?'フェード用エンジン':'通常'} 段階:${S.stable&&engine!=='wa'?'オン':'オフ'} 音程維持:${d2?String(d2.a.preservesPitch??d2.a.webkitPreservesPitch):'-'}${engine==='wa'&&d2?' 音切れ回数:'+(d2.a.under||0):''}\n今の速さ:${d2?d2.a.playbackRate.toFixed(3):'-'} 狙い:${d2&&d2.rate?d2.rate.toFixed(3):'-'}\n`+DG.slice().reverse().join('\n')}
 }
 
 /* ---------- 終了と記録 ---------- */
