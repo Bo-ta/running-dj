@@ -54,13 +54,21 @@ input,select{font-size:16px;color:var(--ink);background:#151210;border:1px solid
 .sim label{display:flex;justify-content:space-between;font-size:14px}
 .sim input[type=range]{width:100%;min-height:32px;padding:0;accent-color:var(--acc)}
 .ctrl{display:flex;gap:8px;margin-top:12px}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--card);border-radius:12px;padding:4px;margin-bottom:8px}
+.seg button{border:0;background:none;color:var(--mute);font-weight:700}
+.seg button.on{background:var(--acc);color:#1a0d06}
+.seg button:disabled{opacity:.5}
+.pill.ph{color:var(--acc);border-color:#5a2e18}
+.field h3{margin:0}
+.sec{font-size:17px;margin:18px 0 4px}
 .ctrl .wide{flex:1;min-height:56px;font-size:19px}
 </style>
 <section id="v-run" class="view">
-  <div class="top"><b>RUN <span>DJ</span></b><span id="pGps" class="pill">GPS –</span><span id="pMot" class="pill">センサー –</span></div>
+  <div class="top"><b>RUN <span>DJ</span></b><span id="pPhase" class="pill">待機</span><span id="pGps" class="pill">GPS –</span><span id="pMot" class="pill">センサー –</span></div>
+  <div class="seg" id="modeSeg" role="group" aria-label="モード"><button data-m="run">ラン</button><button data-m="walk">ウォーク</button></div>
   <div class="stats">
-    <div class="stat"><label>ランニング時間</label><div id="sTime" class="num">0:00</div><small id="sElapsed">経過 0:00</small></div>
-    <div class="stat"><label>距離 km</label><div id="sDist" class="num">0.00</div></div>
+    <div class="stat"><label id="lTime">ランニング時間</label><div id="sTime" class="num">0:00</div><small id="sElapsed">経過 0:00</small></div>
+    <div class="stat"><label id="lDist">距離 km</label><div id="sDist" class="num">0.00</div></div>
     <div class="stat"><label>ペース /km</label><div id="sPace" class="num">--'--"</div></div>
     <div class="stat"><label>ピッチ 歩/分</label><div id="sCad" class="num">---</div></div>
   </div>
@@ -76,9 +84,9 @@ input,select{font-size:16px;color:var(--ink);background:#151210;border:1px solid
   <div id="sim" class="sim" hidden>
     <b class="small">シミュレーション</b>
     <label>ピッチ <span id="simCadV" class="num">168</span></label>
-    <input id="simCad" type="range" min="100" max="200" value="168">
+    <input id="simCad" type="range" min="80" max="200" value="168">
     <label>ペース <span id="simPaceV" class="num">5'38"</span></label>
-    <input id="simPace" type="range" min="200" max="480" value="338">
+    <input id="simPace" type="range" min="200" max="900" value="338">
     <button id="simStop" style="width:100%;margin-top:6px">立ち止まる</button>
   </div>
   <div class="ctrl">
@@ -178,16 +186,19 @@ function store(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
 const msg=t=>{$('runMsg').textContent=t};
 
 /* ---------- 設定 ---------- */
-const DEF={startBpm:168,targetPace:340,goalKm:0,surgeEvery:2.5,surgeDur:90,surgeBoost:8,adjust:8,kmChime:true,voice:true,kmSwitch:false,sim:false,stable:true,xfade:true};
-let S=Object.assign({},DEF,load('rundj.settings',{}));
+const MDEF={run:{startBpm:172,targetPace:340,goalKm:0,surgeEvery:2.5,surgeBoost:8},walk:{startBpm:115,targetPace:0,goalKm:0,surgeEvery:1,surgeBoost:5}};
+const DEF={mode:'run',surgeDur:90,adjust:8,kmChime:true,voice:true,kmSwitch:false,sim:false,stable:true,xfade:true,paceMood:true,x15:false};
+const ST=load('rundj.settings',{});
+let S=Object.assign({},DEF,ST);
+{const old={};['startBpm','targetPace','goalKm','surgeEvery','surgeBoost'].forEach(k=>{if(ST[k]!=null&&!ST.modes)old[k]=ST[k]});
+ S.modes={run:Object.assign({},MDEF.run,old,ST.modes?.run),walk:Object.assign({},MDEF.walk,ST.modes?.walk)};}
+/* モードごとの設定値。ランの途中の歩き（ウォームアップなど）は、最初のBPMだけウォークの値を使う */
+const P=k=>S.modes[(S.mode==='run'&&R.phase==='walk'&&k==='startBpm')?'walk':S.mode][k];
 const FIELDS=[
- ['startBpm','走り出しのBPM','number','ピッチが測れるまでの選曲の目安'],
- ['targetPace','目標ペース（分:秒/km）','pace','これより10秒以上遅い状態が45秒続くとブースト曲。0:00でオフ'],
- ['goalKm','目標距離 km','number','残り1kmでフィナーレ曲。0でオフ'],
- ['surgeEvery','サージの間隔 km','number','この距離ごとにテンポを上げた曲を差し込みます。0でオフ'],
  ['surgeDur','サージの長さ 秒','number',''],
- ['surgeBoost','サージで上げるBPM','number','その時のピッチに足す値'],
  ['adjust','テンポ調整の幅 ±%','number','再生速度で合わせる範囲。超えたズレが15秒続くと曲を替えます'],
+ ['paceMood','ペースで曲の勢いを変える','check','基準より10秒/km以上速いとアゲの曲、20秒以上遅いとチルの曲を選びます。基準は目標ペース（オフなら今日の平均ペース）。目標ペースがあるときに遅れた場合はブーストが優先されます'],
+ ['x15','1.5倍でも合わせる（実験的）','check','2倍で合わない曲も、1.5倍（2拍で3歩）で合わせます'],
  ['kmChime','1kmごとにチャイム','check',''],
  ['voice','1kmごとにラップを読み上げ','check',''],
  ['kmSwitch','1kmごとに曲を替える','check',''],
@@ -195,17 +206,32 @@ const FIELDS=[
  ['stable','速さを段階的に変える（iPhone向け）','check','オンにすると、曲の速さを1%刻みで5秒おきに変えます。音が途切れにくくなります'],
  ['sim','シミュレーションモード','check','家で試す用。GPSとセンサーの代わりにスライダーで動かします'],
 ];
+const MFIELDS=[
+ ['startBpm','最初のBPM','number','ピッチが測れるまでの選曲の目安'],
+ ['targetPace','目標ペース（分:秒/km）','pace','これより10秒以上遅い状態が45秒続くとブースト曲。0:00でオフ'],
+ ['goalKm','目標距離 km','number','残り1kmでフィナーレ曲。0でオフ'],
+ ['surgeEvery','サージの間隔 km','number','この距離ごとにテンポを上げた曲を差し込みます。0でオフ'],
+ ['surgeBoost','サージで上げるBPM','number','その時のピッチに足す値'],
+];
+const paceStr=v=>v?Math.floor(v/60)+':'+String(v%60).padStart(2,'0'):'0:00';
+function fieldHtml(id,[k,l,t,h],v){return `<div class="field"><label for="${id}">${l}${
+  t==='check'?`<input type="checkbox" id="${id}"${v?' checked':''}>`:
+  t==='pace'?`<input type="text" inputmode="numeric" id="${id}" value="${paceStr(v)}">`:
+  `<input type="number" inputmode="decimal" step="any" id="${id}" value="${v}">`}</label>${h?`<p>${h}</p>`:''}</div>`}
 function renderSet(){
- $('setForm').innerHTML=FIELDS.map(([k,l,t,h])=>`<div class="field"><label for="set_${k}">${l}${
-  t==='check'?`<input type="checkbox" id="set_${k}"${S[k]?' checked':''}>`:
-  t==='pace'?`<input type="text" inputmode="numeric" id="set_${k}" value="${S[k]?Math.floor(S[k]/60)+':'+String(S[k]%60).padStart(2,'0'):'0:00'}">`:
-  `<input type="number" inputmode="decimal" step="any" id="set_${k}" value="${S[k]}">`}</label>${h?`<p>${h}</p>`:''}</div>`).join('');
+ $('setForm').innerHTML=
+  '<h3 class="sec">ランの設定</h3>'+MFIELDS.map(f=>fieldHtml('set_run_'+f[0],f,S.modes.run[f[0]])).join('')+
+  '<p class="mute small">ランでは、走る前後の歩き（ウォームアップ・クールダウン）にはウォークの「最初のBPM」を使います。</p>'+
+  '<h3 class="sec">ウォークの設定</h3>'+MFIELDS.map(f=>fieldHtml('set_walk_'+f[0],f,S.modes.walk[f[0]])).join('')+
+  '<h3 class="sec">共通</h3>'+FIELDS.map(f=>fieldHtml('set_'+f[0],f,S[f[0]])).join('');
 }
 $('setForm').addEventListener('change',e=>{
- const k=e.target.id.replace('set_','');const f=FIELDS.find(x=>x[0]===k);if(!f)return;
- if(f[2]==='check')S[k]=e.target.checked;
- else if(f[2]==='pace'){const m=e.target.value.match(/^(\d+)[:'](\d{1,2})/);S[k]=m?(+m[1])*60+(+m[2]):0}
- else S[k]=parseFloat(e.target.value)||0;
+ const mm=e.target.id.match(/^set_(run|walk)_(.+)$/);
+ const k=mm?mm[2]:e.target.id.replace('set_','');const f=(mm?MFIELDS:FIELDS).find(x=>x[0]===k);if(!f)return;
+ const obj=mm?S.modes[mm[1]]:S;
+ if(f[2]==='check')obj[k]=e.target.checked;
+ else if(f[2]==='pace'){const m=e.target.value.match(/^(\d+)[:'](\d{1,2})/);obj[k]=m?(+m[1])*60+(+m[2]):0}
+ else obj[k]=parseFloat(e.target.value)||0;
  store('rundj.settings',S);$('sim').hidden=!S.sim;libInfo();
 });
 
@@ -291,11 +317,12 @@ const setHint=(id,t)=>{const h=document.querySelector(`.song[data-id="${id}"] .h
 const EN=['','チル','ふつう','アゲ'];
 function libInfo(){
  if(!songs.length){$('libInfo').textContent='まだ曲がありません';return}
- const b=S.startBpm,su=b+S.surgeBoost,ok=songs.filter(s=>s.bpm>0);
- const n1=ok.filter(s=>fits(s,b)).length,n2=ok.filter(s=>fits(s,su)).length;
- $('libInfo').innerHTML=`${songs.length}曲（BPM設定済み ${ok.length}曲）<br>ピッチ${b}に合わせられる曲：<b>${n1}曲</b>　サージ（${su}）用：<b>${n2}曲</b><br>${n1<20?'1時間走るなら、合わせられる曲が20曲以上あると曲がかぶりにくくなります':''}`;
+ const b=S.modes.run.startBpm,su=b+S.modes.run.surgeBoost,w=S.modes.walk.startBpm,ok=songs.filter(s=>s.bpm>0);
+ const n1=ok.filter(s=>fits(s,b)).length,n2=ok.filter(s=>fits(s,su)).length,n3=ok.filter(s=>fits(s,w)).length;
+ $('libInfo').innerHTML=`${songs.length}曲（BPM設定済み ${ok.length}曲）<br>ラン（ピッチ${b}）に合う曲：<b>${n1}曲</b>　サージ（${su}）用：<b>${n2}曲</b><br>ウォーク（ピッチ${w}）に合う曲：<b>${n3}曲</b><br>${n1<20?'1時間走るなら、ランに合う曲が20曲以上あると曲がかぶりにくくなります':''}`;
 }
-function runHint(b){if(!b)return '';const f=[S.startBpm,S.startBpm+S.surgeBoost].some(t=>Math.abs(t/effBpm(b,t)-1)<=lim()+0.001);return (b<115?'走りでは×2で合わせます　':'')+(f?'':'今のピッチには合わせられません')}
+function runHint(b){if(!b)return '';const ok=t=>Math.abs(t/effBpm(b,t)-1)<=lim()+0.001,R0=S.modes.run,r=ok(R0.startBpm)||ok(R0.startBpm+R0.surgeBoost),w=ok(S.modes.walk.startBpm);
+ return r&&w?'ラン・ウォーク両方に使えます':r?'ラン用':w?'ウォーク用':'ラン・ウォークどちらにも合いません（休憩用にどうぞ）'}
 function renderLib(){
  const list=[...songs].sort((a,b)=>(a.bpm||999)-(b.bpm||999));
  $('libList').innerHTML=list.map(s=>`<div class="song" data-id="${esc(s.id)}">
@@ -359,27 +386,29 @@ function makeDeck(){
  const a=new Audio();a.preload='auto';a.preservesPitch=true;a.webkitPreservesPitch=true;a.playsInline=true;
  let g=null;if(S.xfade){g=ctx.createGain();g.gain.value=0;ctx.createMediaElementSource(a).connect(g);g.connect(master)}
  const d={a,g,url:null,song:null,eff:0,ending:false,lastRate:0};
- a.addEventListener('ended',()=>{if(R.active&&decks[cur]===d&&!d.ending){d.ending=true;nextSong(R.paused?'休憩':'通常')}});
- a.addEventListener('playing',()=>{if(d.want&&Math.abs(a.playbackRate-d.want)>0.001)a.playbackRate=d.want;d.want=0});
+ a.addEventListener('ended',()=>{if(R.active&&decks[cur]===d&&!d.ending){d.ending=true;nextSong(contReason(nowS()))}});
+ const fix=()=>{if(d.rate&&Math.abs(a.playbackRate-d.rate)>0.002)a.playbackRate=d.rate};a.addEventListener('loadedmetadata',fix);a.addEventListener('playing',fix);
  return d;
 }
-function effBpm(b,t){return [b,b*2,b/2].reduce((x,y)=>Math.abs(Math.log(t/y))<Math.abs(Math.log(t/x))?y:x)}
+function effBpm(b,t){const c=[b,b*2,b/2];if(S.x15)c.push(b*1.5,b/1.5);return c.reduce((x,y)=>Math.abs(Math.log(t/y))<Math.abs(Math.log(t/x))?y:x)}
 const lim=()=>S.adjust/100;
 function startTrack(song,reason,target,gain=1){
  const od=decks[cur],ni=cur===0?1:0,nd=decks[ni];
- if(nd.url)URL.revokeObjectURL(nd.url);
- nd.url=URL.createObjectURL(song.blob);nd.a.src=nd.url;nd.song=song;nd.ending=false;
- nd.eff=reason==='休憩'?song.bpm:effBpm(song.bpm,target);
- const r=reason==='休憩'?1:clamp(target/nd.eff,1-lim(),1+lim());
- nd.a.defaultPlaybackRate=r;nd.a.playbackRate=r;nd.want=r;
- nd.lastRate=nowS();
- if(!nd.g){if(od&&od.song)od.a.pause();nd.a.play().catch(err=>msg('再生できませんでした：'+err.message))}
- else{nd.a.play().catch(err=>msg('再生できませんでした：'+err.message));
- const t=ctx.currentTime;
- nd.g.gain.cancelScheduledValues(t);nd.g.gain.setValueAtTime(0,t);nd.g.gain.linearRampToValueAtTime(gain,t+3);}
- if(nd.g&&od&&od.song){const t=ctx.currentTime,os2=od.song;od.g.gain.cancelScheduledValues(t);od.g.gain.setValueAtTime(od.g.gain.value,t);od.g.gain.linearRampToValueAtTime(0,t+3);setTimeout(()=>{if(od.song===os2&&decks[cur]!==od)od.a.pause()},3300)}
- cur=ni;R.reason=reason;R.lastPlayed[song.id]=R.setlist.length;R.drift=0;
- R.setlist.push({t:R.moving,dist:R.dist,title:song.title,artist:song.artist,bpm:song.bpm,eff:nd.eff,play0:nd.eff*r,cad:R.cad>0?Math.round(R.cadSm):0,reason,sum:0,n:0});
+ const eff=reason==='休憩'?song.bpm:effBpm(song.bpm,target);
+ const r=reason==='休憩'?1:clamp(target/eff,1-lim(),1+lim());
+ /* 先に状態と表示を切り替える（音の処理で失敗しても表示がずれないように） */
+ cur=ni;nd.song=song;nd.eff=eff;nd.rate=r;nd.ending=false;nd.lastRate=nowS();
+ R.reason=reason;R.lastPlayed[song.id]=R.setlist.length;R.drift=0;
+ R.setlist.push({t:R.moving,dist:R.dist,title:song.title,artist:song.artist,bpm:song.bpm,eff,play0:eff*r,cad:R.cad>0?Math.round(R.cadSm):0,reason,sum:0,n:0});
+ try{
+  if(nd.url)URL.revokeObjectURL(nd.url);
+  nd.url=URL.createObjectURL(song.blob);nd.a.src=nd.url;
+  nd.a.defaultPlaybackRate=r;nd.a.playbackRate=r;
+  if(!nd.g){if(od&&od.song&&od!==nd)od.a.pause()}
+  else{const t=ctx.currentTime;nd.g.gain.cancelScheduledValues(t);nd.g.gain.setValueAtTime(0,t);nd.g.gain.linearRampToValueAtTime(gain,t+3);
+   if(od&&od.song&&od!==nd){const os2=od.song;od.g.gain.cancelScheduledValues(t);od.g.gain.setValueAtTime(od.g.gain.value,t);od.g.gain.linearRampToValueAtTime(0,t+3);setTimeout(()=>{if(od.song===os2&&decks[cur]!==od)od.a.pause()},3300)}}
+  nd.a.play().catch(err=>msg('再生できませんでした：'+err.message));
+ }catch(err){msg('曲の切り替えでエラー：'+err.message)}
  if('mediaSession' in navigator&&window.MediaMetadata){try{navigator.mediaSession.metadata=new MediaMetadata({title:song.title,artist:song.artist,album:'RUN DJ'})}catch(e){}}
 }
 const fits=(s,t)=>Math.abs(t/effBpm(s.bpm,t)-1)<=lim()+0.001;
@@ -392,6 +421,8 @@ function pick(target,en,rest){
  let cand=base.filter(s=>!(s.id in lp)&&s.id!==curId);
  /* 合う曲を使い切ったら、合わない曲に行かず、合う曲の中で一番前に流した曲から再利用 */
  if(!cand.length){const others=base.filter(s=>s.id!==curId).sort((a,b)=>lp[a.id]-lp[b.id]);cand=others.slice(0,Math.max(1,Math.ceil(others.length/2)))}
+ /* 欲しい勢いの曲が候補にないときは、直近3曲以外から勢いの合う曲も候補に入れる */
+ if(!rest&&!cand.some(s=>(s.energy||2)===en)){const n=R.setlist.length;cand=cand.concat(base.filter(s=>(s.energy||2)===en&&s.id!==curId&&!cand.includes(s)&&!((s.id in lp)&&lp[s.id]>=n-3)))}
  if(!cand.length)cand=base;
  let best=null,bs=1e9;
  for(const s of cand){const dev=rest?0:Math.abs(target/effBpm(s.bpm,target)-1);
@@ -399,17 +430,42 @@ function pick(target,en,rest){
   if(sc<bs){bs=sc;best=s}}
  return best;
 }
-const HIGH={'サージ':3,'ブースト':3,'フィナーレ':3,'再開':3,'休憩':1,'スタート':2};
+const HIGH={'ランスタート':3,'ウォームアップ':2,'ウォーク':2,'クールダウン':1,'ペースアップ':3,'ペースダウン':1,'サージ':3,'ブースト':3,'フィナーレ':3,'再開':3,'休憩':1,'スタート':2};
 function nextSong(reason,needFit){
  const now=nowS();let target=targetBpm(now);
- let en=HIGH[reason]??[2,2,3][R.normIdx++%3];
- if(reason==='ブースト')target=Math.round((R.cadSm||S.startBpm)+4);
+ let en=HIGH[reason]??(paceEnergy()||[2,2,3][R.normIdx++%3]);
+ if(reason==='ブースト')target=Math.round((R.cadSm||P('startBpm'))+4);
  const s=pick(target,en,reason==='休憩');
  if(!s){msg('BPMが設定された曲がありません');return false}
  if(needFit&&(!fits(s,target)||s.id===decks[cur]?.song?.id))return false;
+ if(needFit&&reason.startsWith('ペース')&&(s.energy||2)!==en)return false;
  startTrack(s,reason,target,reason==='休憩'?0.55:1);return true;
 }
-function targetBpm(now){return R.surgeUntil>now?R.surgeTarget:(R.cadSm||S.startBpm)}
+/* ランモードではランの区間だけ、ウォークモードでは全体を「メインの記録」にする */
+const mainT=()=>S.mode==='run'?R.runTime:R.moving;
+const mainD=()=>S.mode==='run'?R.runDist:R.dist;
+const inMain=()=>S.mode==='walk'||R.phase==='run';
+function paceRef(){const tp=P('targetPace');return tp>0?tp:(mainD()>0?mainT()/(mainD()/1000):0)}
+function paceEnergy(){
+ if(!S.paceMood||!inMain()||mainD()<1000||!R.paceSm)return 0;
+ const d=R.paceSm-paceRef();
+ if(d<=-10)return 3;
+ if(d>=20&&!(P('targetPace')>0))return 1;
+ return 0;
+}
+function targetBpm(now){return R.surgeUntil>now?R.surgeTarget:(R.cadSm||P('startBpm'))}
+function walkReason(){return !R.everRun?'ウォームアップ':R.goalDone?'クールダウン':'ウォーク'}
+/* 曲が終わったときに次の曲を選ぶ理由 */
+function contReason(now){return R.paused?'休憩':(S.mode==='run'&&R.phase==='walk')?walkReason():R.surgeUntil>now?'サージ':'通常'}
+function setPhase(ph){
+ /* 切り替わりを判定するまでの数秒ぶんを、さかのぼって正しい区間に付け替える */
+ let T=0,D=0,C=0,CN=0;for(let i=R.hist.length-1;i>=0&&T<R.phFor-0.01;i--){const h=R.hist[i];T+=h.dt;D+=h.dd;C+=h.c;CN+=h.cn}
+ const sg=ph==='run'?1:-1;R.runTime=Math.max(0,R.runTime+sg*T);R.runDist=Math.max(0,R.runDist+sg*D);R.runCadSum=Math.max(0,R.runCadSum+sg*C);R.runCadN=Math.max(0,R.runCadN+sg*CN);
+ if(R.lastKmMoving>R.runTime)R.lastKmMoving=R.runTime;
+ R.phase=ph;R.phFor=0;R.drift=0;R.segs.push({ph,t:R.moving-T,d:R.dist-D});
+ if(ph==='run'){const again=R.everRun;R.everRun=true;chime([660,990,1320]);say(again?'ラン再開':'ランスタート');nextSong('ランスタート')}
+ else{R.surgeUntil=0;const r=walkReason();say(r);nextSong(r)}
+}
 
 /* ---------- 合図と読み上げ ---------- */
 function duck(sec){if(!master)return;const t=ctx.currentTime;master.gain.cancelScheduledValues(t);master.gain.setValueAtTime(master.gain.value,t);master.gain.linearRampToValueAtTime(0.3,t+0.15);master.gain.setValueAtTime(0.3,t+sec);master.gain.linearRampToValueAtTime(1,t+sec+0.6)}
@@ -425,11 +481,13 @@ function calcCadence(){
  const fs=50,N=300,t0=now-6,x=new Float32Array(N);let j=0;
  for(let i=0;i<N;i++){const t=t0+i/fs;while(j<arr.length-2&&arr[j+1][0]<t)j++;const [ta,va]=arr[j],[tb,vb]=arr[j+1];x[i]=tb>ta?va+(vb-va)*clamp((t-ta)/(tb-ta),0,1):va}
  let m=0;for(const v of x)m+=v;m/=N;let vr=0;for(let i=0;i<N;i++){x[i]-=m;vr+=x[i]*x[i]}vr/=N;
- if(vr<0.8)return 0;
- const lo=Math.floor(fs*60/220),hi=Math.ceil(fs*60/100),rs=[];
+ if(vr<0.3)return 0;
+ const lo=Math.floor(fs*60/220),hi=Math.ceil(fs*60/85),rs=[];
  for(let L=lo-1;L<=hi+1;L++){let s=0;for(let i=0;i+L<N;i++)s+=x[i]*x[i+L];rs[L]=s/((N-L)*vr)}
  let best=-1,bl=0;for(let L=lo;L<=hi;L++)if(rs[L]>best&&rs[L]>=rs[L-1]&&rs[L]>=rs[L+1]){best=rs[L];bl=L}
  if(best<0.25)return 0;
+ /* 2歩ぶん（ストライド）の周期を拾ったときは、半分の周期（1歩）を優先する */
+ const h=Math.round(bl/2);if(h-1>=lo-1&&h>=lo){const hb=Math.max(rs[h-1]??-1,rs[h]??-1,rs[h+1]??-1);if(hb>=best*0.6){const hl=[h-1,h,h+1].filter(L=>rs[L]!=null).reduce((x,y)=>rs[y]>rs[x]?y:x);if(hl>=lo){bl=hl;best=rs[hl]}}}
  const a=rs[bl-1],b=rs[bl],c=rs[bl+1],den=a-2*b+c,off=den?0.5*(a-c)/den:0;
  return 60*fs/(bl+off);
 }
@@ -454,7 +512,8 @@ function updatePace(){
 let R={active:false};
 let timer=null,geoId=null,wake=null;
 function newRun(){return {active:true,started:false,paused:true,startWall:Date.now(),lastTick:nowS(),moving:0,dist:0,track:[],mot:[],motOK:false,gpsAcc:0,lastPos:null,
- cad:0,cadSm:0,pace:0,speed:0,kmDone:0,lastKmMoving:0,laps:[],setlist:[],lastPlayed:{},lastDriftSwitch:-999,surgeUntil:0,surgeTarget:0,nextSurge:S.surgeEvery*1000,
+ cad:0,cadSm:0,pace:0,speed:0,kmDone:0,lastKmMoving:0,laps:[],setlist:[],lastPlayed:{},lastAuto:-999,peFor:0,paceSm:0,surgeUntil:0,surgeTarget:0,nextSurge:S.modes[S.mode].surgeEvery*1000,
+ phase:'walk',phFor:0,segs:[],hist:[],everRun:false,runTime:0,runDist:0,runCadSum:0,runCadN:0,prevDist:0,mode:S.mode,
  boostSlow:0,boostCool:0,finale:false,goalDone:false,stillFor:0,moveFor:0,drift:0,normIdx:0,cadSum:0,cadN:0,reason:'',simStop:false}}
 
 async function getWake(){try{if(navigator.wakeLock)wake=await navigator.wakeLock.request('screen')}catch(e){}}
@@ -479,6 +538,7 @@ $('bStart').addEventListener('click',async()=>{
  $('bStart').hidden=true;$('bSkip').hidden=false;$('bEnd').hidden=false;$('bEnd').textContent='終了';
  msg('');timer=setInterval(tick,1000);render();
 });
+$('modeSeg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||R.active)return;S.mode=b.dataset.m;store('rundj.settings',S);render()});
 $('bSkip').addEventListener('click',()=>{if(R.active&&R.started)nextSong(R.paused?'休憩':'スキップ')});
 let endArm=false;
 $('bEnd').addEventListener('click',()=>{
@@ -493,50 +553,77 @@ function tick(){
  const now=nowS(),dt=now-R.lastTick;R.lastTick=now;
  if(S.sim){const p=+$('simPace').value;R.cad=R.simStop?0:+$('simCad').value;R.speed=R.simStop?0:1000/p;R.pace=R.simStop?0:p;if(!R.paused&&!R.simStop)R.dist+=R.speed*dt}
  else{R.cad=calcCadence();updatePace()}
- if(R.cad>0)R.cadSm=R.cadSm?R.cadSm+0.25*(R.cad-R.cadSm):R.cad;
- const moving=R.cad>=115||R.speed>=1.3;
+ if(R.cad>0){const df=R.cad-(R.cadSm||R.cad);R.cadSm=R.cadSm?R.cadSm+(Math.abs(df)>20?0.6:0.25)*df:R.cad}
+ if(R.pace>0&&!R.paused)R.paceSm=R.paceSm?R.paceSm+0.1*(R.pace-R.paceSm):R.pace;
+ const moving=R.cad>=90||R.speed>=0.9;
  if(moving){R.moveFor+=dt;R.stillFor=0}else{R.stillFor+=dt;R.moveFor=0}
- if(!R.paused&&R.stillFor>=6){R.paused=true;R.moving=Math.max(R.lastKmMoving,R.moving-R.stillFor);R.surgeUntil=0;nextSong('休憩')}
- else if(R.paused&&R.moveFor>=3){R.paused=false;if(!R.started){R.started=true;chime([660,990]);nextSong('スタート')}else{chime([660,990]);nextSong('再開')}}
- if(!R.paused){R.moving+=dt;if(R.cad>0){R.cadSum+=R.cad*dt;R.cadN+=dt}}
- const k=Math.floor(R.dist/1000);
- if(k>R.kmDone){R.kmDone=k;const lap=R.moving-R.lastKmMoving;R.lastKmMoving=R.moving;R.laps.push(lap);
+ if(!R.paused&&R.stillFor>=6){R.paused=true;
+  if(S.mode==='run'){if(R.phase==='run')R.runTime=Math.max(R.lastKmMoving,R.runTime-R.stillFor);R.moving=Math.max(0,R.moving-R.stillFor)}
+  else R.moving=Math.max(R.lastKmMoving,R.moving-R.stillFor);
+  R.surgeUntil=0;nextSong('休憩')}
+ else if(R.paused&&R.moveFor>=3){R.paused=false;
+  if(!R.started){R.started=true;R.phase=S.mode==='run'&&R.cadSm>=145?'run':'walk';if(R.phase==='run')R.everRun=true;R.segs.push({ph:R.phase,t:R.moving,d:R.dist});chime([660,990]);nextSong(S.mode==='run'&&R.phase==='walk'?'ウォームアップ':'スタート')}
+  else{chime([660,990]);nextSong(S.mode==='run'&&R.phase==='walk'?walkReason():'再開')}}
+ const dd=R.dist-R.prevDist;R.prevDist=R.dist;
+ if(!R.paused){R.moving+=dt;if(R.cad>0){R.cadSum+=R.cad*dt;R.cadN+=dt}
+  if(S.mode==='run'&&R.phase==='run'){R.runTime+=dt;R.runDist+=dd;if(R.cad>0){R.runCadSum+=R.cad*dt;R.runCadN+=dt}}
+  R.hist.push({dt,dd,c:R.cad>0?R.cad*dt:0,cn:R.cad>0?dt:0});if(R.hist.length>30)R.hist.shift()}
+ /* ランモード：ピッチで「走っている／歩いている」を自動で切り替える */
+ if(S.mode==='run'&&R.started&&!R.paused){
+  const runLike=R.cadSm>=145||(!R.cad&&R.speed>=2.3),walkLike=(R.cad>0&&R.cadSm<138)||(!R.cad&&R.speed<2.0);
+  if(R.phase==='walk'){R.phFor=runLike?R.phFor+dt:0;if(R.phFor>=5)setPhase('run')}
+  else{R.phFor=walkLike?R.phFor+dt:0;if(R.phFor>=8)setPhase('walk')}}
+
+ const k=Math.floor(mainD()/1000);
+ if(k>R.kmDone){R.kmDone=k;const lap=mainT()-R.lastKmMoving;R.lastKmMoving=mainT();R.laps.push(lap);
   if(S.kmChime)chime([880,1320]);say(`${k}キロ。ラップ${voiceP(lap)}`);
   if(S.kmSwitch&&!R.paused&&!R.finale&&!(R.surgeUntil>now))nextSong('km通過')}
- if(R.started&&!R.paused)events(now,dt);
+ if(R.started&&!R.paused&&inMain())events(now,dt);
  follow(dt,now);render();
 }
 function events(now,dt){
  if(R.surgeUntil&&now>=R.surgeUntil){R.surgeUntil=0;nextSong('通常');return}
- if(S.goalKm>0&&!R.finale&&R.dist>=S.goalKm*1000-1000){R.finale=true;R.surgeUntil=0;say('ラスト1キロ');nextSong('フィナーレ');return}
- if(S.goalKm>0&&!R.goalDone&&R.dist>=S.goalKm*1000){R.goalDone=true;chime([660,880,1320]);say('目標達成。おつかれさまでした')}
- if(!R.finale&&S.surgeEvery>0&&!R.surgeUntil&&R.dist>=R.nextSurge){R.nextSurge+=S.surgeEvery*1000;R.surgeUntil=now+S.surgeDur;R.surgeTarget=Math.round((R.cadSm||S.startBpm)+S.surgeBoost);say('サージ');nextSong('サージ');return}
- if(S.targetPace>0&&!R.surgeUntil&&!R.finale&&R.pace>0&&R.dist>=1000){
-  R.boostSlow=R.pace>S.targetPace+10?R.boostSlow+dt:0;
+ const gk=P('goalKm'),se=P('surgeEvery'),md=mainD();
+ if(gk>0&&!R.finale&&md>=gk*1000-1000){R.finale=true;R.surgeUntil=0;say('ラスト1キロ');nextSong('フィナーレ');return}
+ if(gk>0&&!R.goalDone&&md>=gk*1000){R.goalDone=true;chime([660,880,1320]);say(S.mode==='run'?'目標達成。歩き始めるとクールダウンになります':'目標達成。おつかれさまでした')}
+ if(!R.finale&&se>0&&!R.surgeUntil&&md>=R.nextSurge){R.nextSurge+=se*1000;R.surgeUntil=now+S.surgeDur;R.surgeTarget=Math.round((R.cadSm||P('startBpm'))+P('surgeBoost'));say('サージ');nextSong('サージ');return}
+ if(!R.surgeUntil&&!R.finale){const pe=paceEnergy(),ce=decks[cur]?.song?.energy||2;
+  R.peFor=pe&&pe!==ce?R.peFor+dt:0;
+  if(R.peFor>=30&&now-R.lastAuto>=60){R.peFor=0;if(nextSong(pe===3?'ペースアップ':'ペースダウン',true)){R.lastAuto=now;return}}}
+ const tp=P('targetPace');
+ if(tp>0&&!R.surgeUntil&&!R.finale&&R.pace>0&&md>=1000){
+  R.boostSlow=R.pace>tp+10?R.boostSlow+dt:0;
   if(R.boostSlow>=45&&now>=R.boostCool){R.boostSlow=0;R.boostCool=now+180;nextSong('ブースト')}}
 }
 function follow(dt,now){
  const d=decks[cur];if(!d||!d.song)return;
- const rate=d.a.playbackRate||1;
- if(d.a.duration&&isFinite(d.a.duration)&&!d.ending&&(d.a.duration-d.a.currentTime)/rate<4){d.ending=true;nextSong(R.paused?'休憩':R.surgeUntil>now?'サージ':'通常');return}
+ const rate=d.rate||1;if(Math.abs((d.a.playbackRate||1)-rate)>0.002)d.a.playbackRate=rate;
+ if(d.a.duration&&isFinite(d.a.duration)&&!d.ending&&(d.a.duration-d.a.currentTime)/rate<4){d.ending=true;nextSong(contReason(now));return}
  const e=R.setlist[R.setlist.length-1];
  if(R.paused||!R.cadSm)return;
  const want=targetBpm(now)/d.eff,cl=clamp(want,1-lim(),1+lim()),step=0.006*Math.min(dt,3);
  let nr=rate;
- if(S.stable){if(Math.abs(cl-rate)>=0.01&&now-d.lastRate>=5){nr=Math.round(cl*100)/100;d.a.playbackRate=nr;d.lastRate=now}}
- else{nr=rate+clamp(cl-rate,-step,step);if(Math.abs(nr-rate)>0.002)d.a.playbackRate=nr}
+ if(S.stable){if(Math.abs(cl-rate)>=0.01&&now-d.lastRate>=5){nr=Math.round(cl*100)/100;d.rate=nr;d.a.playbackRate=nr;d.lastRate=now}}
+ else{nr=rate+clamp(cl-rate,-step,step);if(Math.abs(nr-rate)>0.002){d.rate=nr;d.a.playbackRate=nr}}
  if(e){e.sum+=d.eff*nr;e.n++}
  if(R.cad>0&&Math.abs(want-1)>lim()+0.01)R.drift+=dt;else R.drift=0;
- if(R.drift>=15){R.drift=0;if(now-R.lastDriftSwitch>=45&&nextSong('テンポ変化',true))R.lastDriftSwitch=now}
+ if(R.drift>=15){R.drift=0;if(now-R.lastAuto>=45&&nextSong('テンポ変化',true))R.lastAuto=now}
 }
 
 /* ---------- 走行画面の表示 ---------- */
-const RC={'サージ':'surge','ブースト':'boost','フィナーレ':'finale','休憩':'rest'};
+function ratioLabel(b,e){const r=e/b;return Math.abs(r-1)<0.01?'':Math.abs(r-2)<0.01?' ×2':Math.abs(r-0.5)<0.01?' ÷2':Math.abs(r-1.5)<0.01?' ×1.5':' ÷1.5'}
+const RC={'ランスタート':'finale','ウォームアップ':'rest','ウォーク':'rest','クールダウン':'rest','ペースアップ':'boost','ペースダウン':'rest','サージ':'surge','ブースト':'boost','フィナーレ':'finale','休憩':'rest'};
 function render(){
  const now=nowS();
- $('sTime').textContent=fmtT(R.moving||0);
- $('sElapsed').textContent='経過 '+fmtT(R.active?now-R.startWall/1000:0);
- $('sDist').textContent=((R.dist||0)/1000).toFixed(2);
+ const runM=(R.active?R.mode:S.mode)==='run';
+ document.querySelectorAll('#modeSeg button').forEach(b=>{b.classList.toggle('on',b.dataset.m===S.mode);b.disabled=!!R.active});
+ $('lTime').textContent=runM?'ラン時間':'時間';$('lDist').textContent=runM?'ラン距離 km':'距離 km';
+ $('sTime').textContent=fmtT(R.active?mainT():0);
+ $('sDist').textContent=((R.active?mainD():0)/1000).toFixed(2);
+ const el2='経過 '+fmtT(R.active?now-R.startWall/1000:0);
+ $('sElapsed').textContent=runM&&R.active?`合計 ${(R.dist/1000).toFixed(2)}km ・ ${el2}`:el2;
+ const ph=!R.active?'待機':!R.started?'スタート待ち':R.paused?'休憩中':!runM?'ウォーク中':R.phase==='run'?'ラン中':walkReason()+'中';
+ $('pPhase').textContent=ph;$('pPhase').classList.toggle('ph',R.active&&R.phase==='run'&&!R.paused);
  $('sPace').textContent=R.paused?`--'--"`:fmtP(R.pace);
  $('sCad').textContent=R.cad>0?Math.round(R.cadSm):'---';
  $('pGps').textContent=S.sim?'GPS シミュ':R.gpsAcc?`GPS ±${Math.round(R.gpsAcc)}m`:'GPS 待機';
@@ -545,21 +632,23 @@ function render(){
  $('pMot').classList.toggle('on',S.sim||!!R.motOK);
  const d=decks[cur];
  if(d&&d.song&&R.active){
-  $('nTitle').textContent=d.song.title;$('nArtist').textContent=d.song.artist;
-  $('nOrig').textContent=fmtB(d.song.bpm)+(d.eff>d.song.bpm?' ×2':d.eff<d.song.bpm?' ÷2':'');
-  const pb=d.eff*d.a.playbackRate,pct=(d.a.playbackRate-1)*100;
+  $('nTitle').textContent=d.song.title;$('nArtist').textContent=(d.song.artist?d.song.artist+'　':'')+'勢い：'+EN[d.song.energy||2];
+  $('nOrig').textContent=fmtB(d.song.bpm)+ratioLabel(d.song.bpm,d.eff);
+  const rr=d.rate||1,pb=d.eff*rr,pct=(rr-1)*100;
   $('nPlay').textContent=pb.toFixed(1);$('nRate').textContent=`速さ ${pct>=0?'+':''}${pct.toFixed(1)}%`;
   const diff=R.paused||!R.cadSm?0:R.cadSm-pb;$('nMeter').style.left=(50+clamp(diff/10,-1,1)*48)+'%';
  }
  const tg=$('nReason');tg.textContent=R.reason||'待機中';tg.className='tag '+(RC[R.reason]||'');
  const ev=[];
- if(!R.active)ev.push('スタートを押してから走り出すと、曲が始まります');
- else if(!R.started)ev.push('走り出すと曲がスタートします');
- else if(R.paused)ev.push('休憩中 — 走り出すと再開します');
+ if(!R.active)ev.push(runM?'スタートを押して歩き出すか走り出すと、曲が始まります（歩きはウォームアップとして別に記録）':'スタートを押して歩き出すと、曲が始まります');
+ else if(!R.started)ev.push('動き出すと曲がスタートします');
+ else if(R.paused)ev.push('休憩中 — 動き出すと再開します');
+ else if(runM&&R.phase==='walk')ev.push(R.everRun?'走り出すとランを再開します':'走り出すとランに切り替わります');
  else if(R.surgeUntil>now)ev.push(`<b>サージ中</b> 残り${Math.ceil(R.surgeUntil-now)}秒（目標 ${R.surgeTarget} BPM）`);
  else if(R.finale)ev.push('<b>フィナーレ</b>');
- else if(S.surgeEvery>0)ev.push(`次のサージまで <b>${Math.max(0,(R.nextSurge-R.dist)/1000).toFixed(2)}</b> km`);
- if(R.active&&S.goalKm>0&&!R.goalDone)ev.push(`ゴールまで ${Math.max(0,S.goalKm-R.dist/1000).toFixed(2)} km`);
+ else if(P('surgeEvery')>0)ev.push(`次のサージまで <b>${Math.max(0,(R.nextSurge-mainD())/1000).toFixed(2)}</b> km`);
+ if(R.active&&R.started&&!R.paused&&inMain()&&S.paceMood&&mainD()>=1000){const pe=paceEnergy();ev.push(`ペース${fmtP(R.paceSm)}／基準${fmtP(paceRef())} → ${pe===3?'<b>アゲ</b>':pe===1?'チル':'ふつう'}`)}
+ if(R.active&&P('goalKm')>0&&!R.goalDone)ev.push(`ゴールまで ${Math.max(0,P('goalKm')-mainD()/1000).toFixed(2)} km`);
  $('nextEv').innerHTML=ev.join('　/　');
 }
 
@@ -570,12 +659,20 @@ function finishRun(){
  if(geoId!=null){navigator.geolocation.clearWatch(geoId);geoId=null}
  if(wake){wake.release().catch(()=>{});wake=null}
  if(ctx){const t=ctx.currentTime;decks.forEach(d=>{if(!d.g){d.a.pause();return}d.g.gain.cancelScheduledValues(t);d.g.gain.setValueAtTime(d.g.gain.value,t);d.g.gain.linearRampToValueAtTime(0,t+2)});setTimeout(()=>decks.forEach(d=>d.a.pause()),2100)}
- const partKm=(R.dist-R.kmDone*1000)/1000;
+ const partKm=(mainD()-R.kmDone*1000)/1000;
  const laps=R.laps.map((t,i)=>({km:1,t,n:i+1}));
- if(partKm>=0.05)laps.push({km:+partKm.toFixed(2),t:R.moving-R.lastKmMoving,n:+partKm.toFixed(2)});
- const rec={id:Date.now().toString(36),start:R.startWall,end:Date.now(),dist:R.dist,moving:R.moving,
-  avgCad:R.cadN?Math.round(R.cadSum/R.cadN):0,laps,
-  setlist:R.setlist.map(e=>({t:e.t,dist:e.dist,title:e.title,artist:e.artist,bpm:e.bpm,play:Math.round((e.n?e.sum/e.n:e.play0)*10)/10,cad:e.cad,reason:e.reason}))};
+ if(partKm>=0.05)laps.push({km:+partKm.toFixed(2),t:mainT()-R.lastKmMoving,n:+partKm.toFixed(2)});
+ const setlist=R.setlist.map(e=>({t:e.t,dist:e.dist,title:e.title,artist:e.artist,bpm:e.bpm,play:Math.round((e.n?e.sum/e.n:e.play0)*10)/10,cad:e.cad,reason:e.reason}));
+ const rec={id:Date.now().toString(36),mode:R.mode,start:R.startWall,end:Date.now(),dist:R.dist,moving:R.moving,
+  avgCad:R.cadN?Math.round(R.cadSum/R.cadN):0,laps,setlist};
+ if(R.mode==='run'){
+  /* 歩きの区間を、最初のランより前＝ウォームアップ、最後のランより後＝クールダウン、間＝途中の歩きに分ける */
+  const sg=R.segs.concat([{ph:'end',t:R.moving,d:R.dist}]),warm={t:0,d:0},cool={t:0,d:0},mid={t:0,d:0};
+  const fr=sg.findIndex(x=>x.ph==='run');let lr=-1;sg.forEach((x,i)=>{if(x.ph==='run')lr=i});
+  for(let i=0;i<sg.length-1;i++){if(sg[i].ph!=='walk')continue;const b=fr<0||i<fr?warm:i>lr?cool:mid;b.t+=sg[i+1].t-sg[i].t;b.d+=sg[i+1].d-sg[i].d}
+  rec.run={dist:R.runDist,time:R.runTime,cad:R.runCadN?Math.round(R.runCadSum/R.runCadN):0};rec.warm=warm;rec.cool=cool;rec.mid=mid;
+  if(lr>=0){const ct=sg[lr+1].t;setlist.forEach(e=>{if(e.t>=ct-1&&(e.reason==='ウォーク'||(e.reason==='通常'&&e.cad&&e.cad<140)))e.reason='クールダウン'})}
+ }
  R.active=false;
  if(rec.setlist.length||rec.dist>50){const runs=load('rundj.runs',[]);runs.unshift(rec);store('rundj.runs',runs.slice(0,60))}
  $('bStart').hidden=false;$('bSkip').hidden=true;$('bEnd').hidden=true;
@@ -588,27 +685,39 @@ const dlabel=ms=>{const d=new Date(ms);return `${d.getFullYear()}/${d.getMonth()
 const hm=ms=>{const d=new Date(ms);return `${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')}`};
 function renderLog(){
  const runs=load('rundj.runs',[]);
- $('logList').innerHTML=`<h2>記録</h2>`+(runs.length?runs.map(r=>`<button class="runrow" data-id="${esc(r.id)}"><span>${dlabel(r.start)} ${hm(r.start)}<br><small class="mute">${r.setlist.length}曲</small></span><span class="num" style="font-size:24px">${(r.dist/1000).toFixed(2)} km</span></button>`).join(''):'<p class="mute">走り終わると、ここにセットリストが残ります。</p>');
+ $('logList').innerHTML=`<h2>記録</h2>`+(runs.length?runs.map(r=>`<button class="runrow" data-id="${esc(r.id)}"><span>${dlabel(r.start)} ${hm(r.start)}<br><small class="mute">${r.mode==='walk'?'ウォーク':'ラン'}・${r.setlist.length}曲</small></span><span class="num" style="font-size:24px">${((r.run?r.run.dist:r.dist)/1000).toFixed(2)} km</span></button>`).join(''):'<p class="mute">走り終わると、ここにセットリストが残ります。</p>');
 }
 $('logList').addEventListener('click',e=>{const b=e.target.closest('.runrow');if(!b)return;const r=load('rundj.runs',[]).find(x=>x.id===b.dataset.id);if(r)showDetail(r)});
 function setText(r){
- const head=`RUN DJ セットリスト ${dlabel(r.start)} ${hm(r.start)}\n${(r.dist/1000).toFixed(2)}km / ${fmtT(r.moving)} / 平均${fmtP(r.dist>0?r.moving/(r.dist/1000):0)} / ピッチ${r.avgCad||'-'}\n`;
+ const m=mainOf(r);
+ const head=`RUN DJ セットリスト ${dlabel(r.start)} ${hm(r.start)}（${r.mode==='walk'?'ウォーク':'ラン'}）\n${(m.d/1000).toFixed(2)}km / ${fmtT(m.t)} / 平均${fmtP(m.d>0?m.t/(m.d/1000):0)} / ピッチ${m.c||'-'}${r.run?`\n合計 ${(r.dist/1000).toFixed(2)}km（ウォームアップ${(r.warm.d/1000).toFixed(2)}km・クールダウン${(r.cool.d/1000).toFixed(2)}km）`:''}\n`;
  return head+r.setlist.map((e,i)=>`${i+1}. ${fmtT(e.t)} ${(e.dist/1000).toFixed(2)}km [${e.reason}] ${e.title}${e.artist?' - '+e.artist:''}（${fmtB(e.bpm)}→${fmtB(e.play)}）`).join('\n');
 }
+function mainOf(r){return r.run?{d:r.run.dist,t:r.run.time,c:r.run.cad}:{d:r.dist,t:r.moving,c:r.avgCad}}
 function showDetail(r){
+ const m=mainOf(r),isRun=!!r.run,wk=x=>`<span class="num">${fmtT(x.t)}</span> <span class="mute small">${(x.d/1000).toFixed(2)}km</span>`;
  $('logList').hidden=true;const el=$('logDetail');el.hidden=false;
  const lapP=r.laps.map(l=>l.t/l.km),mn=Math.min(...lapP),mx=Math.max(...lapP);
  el.innerHTML=`<button id="bBack">← 記録一覧</button>
  <h2>${dlabel(r.start)} ${hm(r.start)}–${hm(r.end)}</h2>
+ <b>${r.mode==='walk'?'ウォーク':isRun?'ランだけの記録':'記録'}</b>
  <div class="sum">
-  <div><small>距離</small><span class="num">${(r.dist/1000).toFixed(2)} km</span></div>
-  <div><small>ランニング時間</small><span class="num">${fmtT(r.moving)}</span></div>
+  <div><small>${isRun?'ラン距離':'距離'}</small><span class="num">${(m.d/1000).toFixed(2)} km</span></div>
+  <div><small>${isRun?'ラン時間':'時間'}</small><span class="num">${fmtT(m.t)}</span></div>
+  <div><small>平均ペース</small><span class="num">${fmtP(m.d>0?m.t/(m.d/1000):0)}</span></div>
+  <div><small>平均ピッチ</small><span class="num">${m.c||'---'}</span></div>
+ </div>
+ ${isRun?`<b>歩きと合計</b><div class="sum">
+  <div><small>ウォームアップ</small>${wk(r.warm)}</div>
+  <div><small>途中の歩き</small>${wk(r.mid)}</div>
+  <div><small>クールダウン</small>${wk(r.cool)}</div>
+  <div><small>合計</small>${wk({t:r.moving,d:r.dist})}</div>
+ </div>`:''}
+ <div class="sum">
   <div><small>経過時間</small><span class="num">${fmtT((r.end-r.start)/1000)}</span></div>
-  <div><small>平均ペース</small><span class="num">${fmtP(r.dist>0?r.moving/(r.dist/1000):0)}</span></div>
-  <div><small>平均ピッチ</small><span class="num">${r.avgCad||'---'}</span></div>
   <div><small>曲数</small><span class="num">${r.setlist.length}</span></div>
  </div>
- ${r.laps.length?`<b>スプリット</b><div class="laps">${r.laps.map((l,i)=>{const p=lapP[i],w=mx>mn?30+70*(mx-p)/(mx-mn):100;return `<div class="lap"><span class="mute">${l.n}</span><i style="width:${w}%"></i><span class="num">${fmtP(p)}</span></div>`}).join('')}</div>`:''}
+ ${r.laps.length?`<b>スプリット${isRun?'（ランだけ）':''}</b><div class="laps">${r.laps.map((l,i)=>{const p=lapP[i],w=mx>mn?30+70*(mx-p)/(mx-mn):100;return `<div class="lap"><span class="mute">${l.n}</span><i style="width:${w}%"></i><span class="num">${fmtP(p)}</span></div>`}).join('')}</div>`:''}
  <b>セットリスト</b>
  <table class="stack"><thead><tr><th>時間</th><th>地点</th><th>曲</th><th>BPM</th><th>ピッチ</th><th>理由</th></tr></thead><tbody>
  ${r.setlist.map(e=>`<tr><td data-l="時間" class="num">${fmtT(e.t)}</td><td data-l="地点" class="num">${(e.dist/1000).toFixed(2)}km</td><td data-l="曲"><b>${esc(e.title)}</b><br><span class="mute small">${esc(e.artist)}</span></td><td data-l="BPM" class="num">${fmtB(e.bpm)}→${fmtB(e.play)}</td><td data-l="ピッチ" class="num">${e.cad||'-'}</td><td data-l="理由"><span class="tag ${RC[e.reason]||''}">${esc(e.reason)}</span></td></tr>`).join('')}
