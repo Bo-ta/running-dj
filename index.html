@@ -78,7 +78,7 @@ input,select{font-size:16px;color:var(--ink);background:#151210;border:1px solid
 .ctrl .wide{flex:1;min-height:56px;font-size:19px}
 </style>
 <section id="v-run" class="view">
-  <div class="top"><b>RUN <span>DJ</span> <small class="mute" style="font-size:12px">v16</small></b><span id="pPhase" class="pill">待機</span><span id="pGps" class="pill">GPS –</span><span id="pMot" class="pill">センサー –</span></div>
+  <div class="top"><b>RUN <span>DJ</span> <small class="mute" style="font-size:12px">v17</small></b><span id="pPhase" class="pill">待機</span><span id="pGps" class="pill">GPS –</span><span id="pMot" class="pill">センサー –</span></div>
   <div class="seg" id="modeSeg" role="group" aria-label="モード"><button data-m="run">ラン</button><button data-m="walk">ウォーク</button></div>
   <div class="stats">
     <div class="stat"><label id="lTime">ランニング時間</label><div id="sTime" class="num">0:00</div><small id="sElapsed">経過 0:00</small></div>
@@ -178,9 +178,9 @@ td .tag{font-size:12px}
 <section id="v-set" class="view" hidden>
   <h2>設定</h2>
   <div id="setForm"></div>
-  <button id="bSayTest" style="margin:8px 0">読み上げテスト</button>
+  <button id="bSayTest" style="margin:8px 0">読み上げテスト</button> <button id="bClickTest" style="margin:8px 0">クリック音テスト</button>
   <p class="mute small">設定はこのブラウザに保存されます。</p>
-  <p class="mute small">RUN DJ バージョン 16（2026/12/21）</p>
+  <p class="mute small">RUN DJ バージョン 17（2026/12/21）</p>
 </section>
 
 <style>
@@ -212,7 +212,7 @@ const DG=[];function dlog(t){if(!S.diag)return;const m=R&&R.active?fmtT(nowS()-R
 
 /* ---------- 設定 ---------- */
 const MDEF={run:{startBpm:172,targetPace:340,goalKm:0,surgeEvery:2.5,surgeBoost:8},walk:{startBpm:115,targetPace:0,goalKm:0,surgeEvery:1,surgeBoost:5}};
-const DEF={mode:'run',surgeDur:90,adjust:8,kmChime:true,voice:true,kmSwitch:false,sim:false,stable:true,xfade:true,paceMood:true,x15:false,diag:false,voiceRate:0.9,onlyFaster:false,chalGuide:true,chal:true,chalEvery:3,chalStep:2,chalStepSec:20,chalMax:5,fire:true,ghost:true,dropFx:true,dropKm:false};
+const DEF={mode:'run',surgeDur:90,adjust:8,kmChime:true,voice:true,kmSwitch:false,sim:false,stable:true,xfade:true,paceMood:true,x15:false,diag:false,voiceRate:0.9,onlyFaster:false,chalGuide:true,clickVol:150,clickDuck:true,chal:true,chalEvery:3,chalStep:2,chalStepSec:20,chalMax:5,fire:true,ghost:true,dropFx:true,dropKm:false};
 const ST=load('rundj.settings',{});
 let S=Object.assign({},DEF,ST);
 {const old={};['startBpm','targetPace','goalKm','surgeEvery','surgeBoost'].forEach(k=>{if(ST[k]!=null&&!ST.modes)old[k]=ST[k]});
@@ -241,6 +241,8 @@ const PFIELDS=[
  ['chalStepSec','1段の長さ 秒','number',''],
  ['chalMax','最大の段数','number',''],
  ['chalGuide','チャレンジの音ガイド','check','各段の始めと、目標に届いていないあいだ、目標テンポのクリック音を鳴らします。届くとクリックが止まり「ポロン」と鳴ります'],
+ ['clickVol','クリック音の大きさ %','number','100が標準。最大300。下の「クリック音テスト」で確かめられます'],
+ ['clickDuck','クリック中は曲を小さくする','check','クリック音が鳴っている間だけ、曲の音量を半分くらいに下げて聞き取りやすくします'],
  ['fire','焚き火ゲージ','check','テンポに合わせて走ると焚き火が育ちます'],
  ['ghost','ゴースト走（前回の自分と競争）','check','同じモードの前回の記録と競います'],
  ['dropFx','DJドロップ演出','check','チャレンジの前に音がこもってから一気に戻ります（フェードがオンのときだけ）'],
@@ -432,7 +434,11 @@ function drumroll(sec){if(!ctx)return;if(!noiseBuf){noiseBuf=ctx.createBuffer(1,
   g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(0.12+0.3*p,t+0.004);g.gain.exponentialRampToValueAtTime(0.0001,t+0.07);
   n.connect(bp);bp.connect(g);g.connect(ctx.destination);n.start(t);n.stop(t+0.08);t+=iv}}
 /* チャレンジの音ガイド */
-function wood(t,v){const o=ctx.createOscillator(),g=ctx.createGain();o.type='triangle';o.frequency.setValueAtTime(1150,t);o.frequency.exponentialRampToValueAtTime(800,t+0.05);g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(v,t+0.003);g.gain.exponentialRampToValueAtTime(0.0001,t+0.07);o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+0.08)}
+/* クリック音：カウベル風に2つの音を重ねて、曲の中でも聞き取りやすくする */
+function wood(t,v){const vol=Math.min(0.95,v*clamp((S.clickVol??150)/100,0,3));const g=ctx.createGain();g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(vol,t+0.003);g.gain.exponentialRampToValueAtTime(0.0001,t+0.09);g.connect(ctx.destination);
+ [[1600,'square'],[1070,'triangle']].forEach(([f,ty])=>{const o=ctx.createOscillator();o.type=ty;o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(f*0.8,t+0.06);o.connect(g);o.start(t);o.stop(t+0.1)})}
+let guideDuck=false;
+function setGuideDuck(on){on=!!(on&&S.clickDuck);if(on===guideDuck||!master)return;guideDuck=on;const t=ctx.currentTime;master.gain.cancelScheduledValues(t);master.gain.setValueAtTime(master.gain.value,t);master.gain.linearRampToValueAtTime(on?0.45:1,t+0.25)}
 function guideClicks(C){if(!ctx)return;const now=ctx.currentTime,iv=60/C.target;
  if(!C.nextClick||C.nextClick<now)C.nextClick=now+0.05;
  while(C.nextClick<now+1.25){const n=C.clickN=(C.clickN||0)+1;wood(C.nextClick,n%2?0.32:0.18);C.nextClick+=iv}}
@@ -590,7 +596,7 @@ function setPhase(ph){
 }
 
 /* ---------- 合図と読み上げ ---------- */
-function duck(sec){if(!master)return;const t=ctx.currentTime;master.gain.cancelScheduledValues(t);master.gain.setValueAtTime(master.gain.value,t);master.gain.linearRampToValueAtTime(0.3,t+0.15);master.gain.setValueAtTime(0.3,t+sec);master.gain.linearRampToValueAtTime(1,t+sec+0.6)}
+function duck(sec){if(!master)return;const t=ctx.currentTime,back=guideDuck?0.45:1;master.gain.cancelScheduledValues(t);master.gain.setValueAtTime(master.gain.value,t);master.gain.linearRampToValueAtTime(0.3,t+0.15);master.gain.setValueAtTime(0.3,t+sec);master.gain.linearRampToValueAtTime(back,t+sec+0.6)}
 function chime(notes){if(!ctx)return;duck(0.3+notes.length*0.18);notes.forEach((f,i)=>{const o=ctx.createOscillator(),g=ctx.createGain(),t=ctx.currentTime+0.15+i*0.18;o.type='sine';o.frequency.value=f;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(0.35,t+0.02);g.gain.exponentialRampToValueAtTime(0.001,t+0.5);o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+0.55)})}
 /* iPhoneの読み上げは、最初の1回をタップの中で鳴らさないと、その後も黙ったままになる */
 const UTT=[];
@@ -683,6 +689,7 @@ $('bStart').addEventListener('click',async()=>{
  $('bStart').hidden=true;$('bSkip').hidden=false;$('bEnd').hidden=false;$('bEnd').textContent='終了';
  msg('');timer=setInterval(tick,1000);render();
 });
+$('bClickTest').addEventListener('click',()=>{getCtx();ctx.resume&&ctx.resume();const t=ctx.currentTime+0.05,iv=60/172;for(let i=0;i<8;i++)wood(t+i*iv,i%2?0.18:0.32)});
 $('bSayTest').addEventListener('click',()=>{try{speechSynthesis.cancel()}catch(e){}say('1キロ。ラップ5分30秒',true)});
 $('modeSeg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||R.active)return;S.mode=b.dataset.m;store('rundj.settings',S);render()});
 $('bSkip').addEventListener('click',()=>{if(R.active&&R.started)nextSong(R.paused?'休憩':'スキップ')});
@@ -745,7 +752,7 @@ function startChal(now){
  setTimeout(()=>{if(R.chal&&R.chal.phase==='intro'){drumroll(3.4);dropSweep(3.5)}},2000);
 }
 function endChal(abort){
- const C=R.chal;R.chal=null;R.lastAuto=nowS();R.nextChal=mainD()+Math.max(0.5,S.chalEvery)*1000;
+ const C=R.chal;R.chal=null;setGuideDuck(false);R.lastAuto=nowS();R.nextChal=mainD()+Math.max(0.5,S.chalEvery)*1000;
  if(R.nextSurge<mainD()+500)R.nextSurge=mainD()+500;
  if(abort)return;
  R.chals.push({dist:C.dist,base:C.base,cleared:C.cleared,max:S.chalMax,log:C.log});
@@ -763,7 +770,7 @@ function chalTick(now){
  const ok=(C.rc||0)>=C.target-2;C.okLive=ok;
  if(el>=3&&ok&&!C.okNow){C.okNow=true;okSound()}
  if(!ok)C.okNow=false;
- if(S.chalGuide&&(el<4||!ok))guideClicks(C);else C.nextClick=null;
+ if(S.chalGuide&&(el<4||!ok)){guideClicks(C);setGuideDuck(true)}else{C.nextClick=null;setGuideDuck(false)}
  if(el>=S.chalStepSec){
   const avg=C.samples.length?C.samples.reduce((a,b)=>a+b,0)/C.samples.length:0;C.samples=[];
   const ok=avg>=C.target-2;C.log.push({target:C.target,avg:Math.round(avg),ok});
