@@ -66,7 +66,7 @@ input,select{font-size:16px;color:var(--ink);background:#151210;border:1px solid
 .ctop{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .cinfo{font-size:15px;margin-top:4px}
 .dot{display:inline-block;width:12px;height:12px;border-radius:50%;border:2px solid #1a0d06;margin-left:4px}
-.dot.ok{background:#1a0d06}.dot.now{background:#fff}
+.dot.ok{background:#1a0d06}.dot.ng{background:#fff0;border-style:dashed;opacity:.55}.dot.now{background:#fff}
 .diag{background:#000;border:1px solid var(--line);border-radius:10px;padding:8px;font-size:12px;line-height:1.5;white-space:pre-wrap;color:#cfe}
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--card);border-radius:12px;padding:4px;margin-bottom:8px}
 .seg button{border:0;background:none;color:var(--mute);font-weight:700}
@@ -78,7 +78,7 @@ input,select{font-size:16px;color:var(--ink);background:#151210;border:1px solid
 .ctrl .wide{flex:1;min-height:56px;font-size:19px}
 </style>
 <section id="v-run" class="view">
-  <div class="top"><b>RUN <span>DJ</span> <small class="mute" style="font-size:12px">v17</small></b><span id="pPhase" class="pill">待機</span><span id="pGps" class="pill">GPS –</span><span id="pMot" class="pill">センサー –</span></div>
+  <div class="top"><b>RUN <span>DJ</span> <small class="mute" style="font-size:12px">v18</small></b><span id="pPhase" class="pill">待機</span><span id="pGps" class="pill">GPS –</span><span id="pMot" class="pill">センサー –</span></div>
   <div class="seg" id="modeSeg" role="group" aria-label="モード"><button data-m="run">ラン</button><button data-m="walk">ウォーク</button></div>
   <div class="stats">
     <div class="stat"><label id="lTime">ランニング時間</label><div id="sTime" class="num">0:00</div><small id="sElapsed">経過 0:00</small></div>
@@ -180,7 +180,7 @@ td .tag{font-size:12px}
   <div id="setForm"></div>
   <button id="bSayTest" style="margin:8px 0">読み上げテスト</button> <button id="bClickTest" style="margin:8px 0">クリック音テスト</button>
   <p class="mute small">設定はこのブラウザに保存されます。</p>
-  <p class="mute small">RUN DJ バージョン 17（2026/12/21）</p>
+  <p class="mute small">RUN DJ バージョン 18（2026/12/21）</p>
 </section>
 
 <style>
@@ -212,7 +212,7 @@ const DG=[];function dlog(t){if(!S.diag)return;const m=R&&R.active?fmtT(nowS()-R
 
 /* ---------- 設定 ---------- */
 const MDEF={run:{startBpm:172,targetPace:340,goalKm:0,surgeEvery:2.5,surgeBoost:8},walk:{startBpm:115,targetPace:0,goalKm:0,surgeEvery:1,surgeBoost:5}};
-const DEF={mode:'run',surgeDur:90,adjust:8,kmChime:true,voice:true,kmSwitch:false,sim:false,stable:true,xfade:true,paceMood:true,x15:false,diag:false,voiceRate:0.9,onlyFaster:false,chalGuide:true,clickVol:150,clickDuck:true,chal:true,chalEvery:3,chalStep:2,chalStepSec:20,chalMax:5,fire:true,ghost:true,dropFx:true,dropKm:false};
+const DEF={mode:'run',surgeDur:90,adjust:8,kmChime:true,voice:true,kmSwitch:false,sim:false,stable:true,xfade:true,paceMood:true,x15:false,diag:false,voiceRate:0.9,onlyFaster:false,chalGuide:true,chalToEnd:true,clickVol:150,clickDuck:true,chal:true,chalEvery:3,chalStep:2,chalStepSec:20,chalMax:5,fire:true,ghost:true,dropFx:true,dropKm:false};
 const ST=load('rundj.settings',{});
 let S=Object.assign({},DEF,ST);
 {const old={};['startBpm','targetPace','goalKm','surgeEvery','surgeBoost'].forEach(k=>{if(ST[k]!=null&&!ST.modes)old[k]=ST[k]});
@@ -240,6 +240,7 @@ const PFIELDS=[
  ['chalStep','1段で上がるBPM','number',''],
  ['chalStepSec','1段の長さ 秒','number',''],
  ['chalMax','最大の段数','number',''],
+ ['chalToEnd','失敗しても最後まで続ける','check','オンだと、届かなかった段があっても最後の段まで続けて、何段クリアできたかを数えます。オフだと、届かなかった時点で終了します'],
  ['chalGuide','チャレンジの音ガイド','check','各段の始めと、目標に届いていないあいだ、目標テンポのクリック音を鳴らします。届くとクリックが止まり「ポロン」と鳴ります'],
  ['clickVol','クリック音の大きさ %','number','100が標準。最大300。下の「クリック音テスト」で確かめられます'],
  ['clickDuck','クリック中は曲を小さくする','check','クリック音が鳴っている間だけ、曲の音量を半分くらいに下げて聞き取りやすくします'],
@@ -442,6 +443,7 @@ function setGuideDuck(on){on=!!(on&&S.clickDuck);if(on===guideDuck||!master)retu
 function guideClicks(C){if(!ctx)return;const now=ctx.currentTime,iv=60/C.target;
  if(!C.nextClick||C.nextClick<now)C.nextClick=now+0.05;
  while(C.nextClick<now+1.25){const n=C.clickN=(C.clickN||0)+1;wood(C.nextClick,n%2?0.32:0.18);C.nextClick+=iv}}
+function failSound(){if(!ctx)return;[392,330].forEach((f,i)=>{const o=ctx.createOscillator(),g=ctx.createGain(),t=ctx.currentTime+0.05+i*0.16;o.type='sawtooth';o.frequency.value=f;g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(0.18,t+0.01);g.gain.exponentialRampToValueAtTime(0.0001,t+0.3);o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+0.32)})}
 function okSound(){if(!ctx)return;[1320,1760].forEach((f,i)=>{const o=ctx.createOscillator(),g=ctx.createGain(),t=ctx.currentTime+0.05+i*0.09;o.type='sine';o.frequency.value=f;g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(0.25,t+0.01);g.gain.exponentialRampToValueAtTime(0.0001,t+0.35);o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+0.4)})}
 function blip(){if(!ctx)return;const o=ctx.createOscillator(),g=ctx.createGain(),t=ctx.currentTime;o.type='square';o.frequency.setValueAtTime(1200,t);o.frequency.exponentialRampToValueAtTime(1900,t+0.08);g.gain.setValueAtTime(0.12,t);g.gain.exponentialRampToValueAtTime(0.001,t+0.15);o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+0.16)}
 function silentWav(){const n=800,b=new ArrayBuffer(44+n*2),v=new DataView(b);const w=(o,s)=>[...s].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));
@@ -758,7 +760,7 @@ function endChal(abort){
  R.chals.push({dist:C.dist,base:C.base,cleared:C.cleared,max:S.chalMax,log:C.log});
  const perfect=C.cleared>=S.chalMax;
  chime(perfect?[660,880,1320,1760]:C.cleared?[880,1320]:[660,440]);
- say(perfect?`パーフェクト。${C.cleared}段クリア`:C.cleared?`${C.cleared}段クリア`:'チャレンジ失敗。次はがんばろう');
+ say(perfect?`パーフェクト。${C.cleared}段クリア`:S.chalToEnd?`チャレンジ終了。${S.chalMax}段中、${C.cleared}段クリア`:C.cleared?`${C.cleared}段クリア`:'チャレンジ失敗。次はがんばろう');
 }
 function chalTick(now){
  const C=R.chal;
@@ -774,10 +776,11 @@ function chalTick(now){
  if(el>=S.chalStepSec){
   const avg=C.samples.length?C.samples.reduce((a,b)=>a+b,0)/C.samples.length:0;C.samples=[];
   const ok=avg>=C.target-2;C.log.push({target:C.target,avg:Math.round(avg),ok});
-  if(!ok){endChal(false);return}
-  C.cleared++;R.fire=Math.min(100,R.fire+(S.fire?6:0));
+  if(!ok&&!S.chalToEnd){endChal(false);return}
+  if(ok){C.cleared++;R.fire=Math.min(100,R.fire+(S.fire?6:0));R.fireMax=Math.max(R.fireMax,R.fire)}
   if(C.step>=S.chalMax){endChal(false);return}
-  chime([880,1320,1760]);say(`${C.step}段クリア`);
+  if(ok){chime([880,1320,1760]);say(`${C.step}段クリア`)}
+  else{failSound();say(`${C.step}段目、惜しい。次いこう`)}
   C.step++;C.target=C.base+C.step*S.chalStep;C.stepStart=now;C.okNow=false;C.nextClick=null;setTimeout(blip,1600);
  }
 }
@@ -859,7 +862,7 @@ function render(){
  if(S.fire){const f=R.active?R.fire:0;setS('fireG','transform',`scale(${(0.3+0.7*Math.round(f)/100).toFixed(2)})`);setS('fireBar','width',Math.round(f)+'%');setT('fireNum',Math.round(f));
   setT('fireTxt',!R.active?'テンポに合わせて走ると育ちます':R.paused?'休憩中は少しずつ小さくなります':R.syncNow>=0.9?'よく燃えています':R.syncNow>=0.7?'くすぶり気味':'消えそう！テンポを合わせて')}
  {const C=R.active&&R.chal;$('chalBox').hidden=!C;
-  if(C){setH('chalDots',Array.from({length:S.chalMax},(_,i)=>`<span class="dot ${i<C.cleared?'ok':i===C.step-1&&C.phase==='step'?'now':''}"></span>`).join(''));
+  if(C){setH('chalDots',Array.from({length:S.chalMax},(_,i)=>`<span class="dot ${i<C.log.length?(C.log[i].ok?'ok':'ng'):i===C.step-1&&C.phase==='step'?'now':''}"></span>`).join(''));
    setT('chalInfo',C.phase==='intro'?`まもなくスタート（基準 ${C.base}）`:`${C.step}段目　目標 ${C.target}　あなた ${R.cad>0?Math.round(R.cad):'--'} ${C.okLive?'✓':'↑もっと速く'}　残り${Math.max(0,Math.ceil(S.chalStepSec-(now-C.stepStart)))}秒`)}}
  {let gl='';if(R.active&&R.ghost&&S.ghost&&R.started){const gd=ghostD(mainT());gl=gd==null?'ゴースト：前回の記録の時間を超えました':`ゴースト：${mainD()-gd>=0?'+':'−'}${Math.abs(Math.round(mainD()-gd))}m（前回 ${dlabel(R.ghost.start)}）`}
   else if(R.active&&S.ghost&&!R.ghost)gl='ゴースト：前回の記録がまだありません';setT('ghostLine',gl)}
@@ -929,7 +932,7 @@ function setText(r){
 function flameSvg(f){const sc=(0.3+0.7*(f||0)/100).toFixed(3);return `<svg viewBox="0 0 40 58" width="40" height="54" aria-hidden="true"><g style="transform-origin:20px 52px;transform:scale(${sc})"><path d="M20 2C24 14 34 20 34 35a14 14 0 0 1-28 0c0-8 5-12 7-18 2 6 4 8 6 8-2-8 0-16 1-23z" fill="#ff6a2b"/><path d="M20 23c2 6 8 9 8 16a8 8 0 0 1-16 0c0-5 3-7 4-11 1 3 2 4 3 4-1-4 0-6 1-9z" fill="#ffc23d"/></g><rect x="5" y="52" width="30" height="5" rx="2.5" fill="#6b4630"/></svg>`}
 function playHtml(r){
  if(r.sync==null&&r.fire==null&&!r.chals&&!r.ghost)return '';
- const ch=(r.chals||[]).map(c=>`<div class="lap"><span class="mute">${(c.dist/1000).toFixed(1)}km</span><span>基準${c.base}　${'●'.repeat(c.cleared)}${'○'.repeat(Math.max(0,c.max-c.cleared))}</span><span class="num">${c.cleared}/${c.max}</span></div>`).join('');
+ const ch=(r.chals||[]).map(c=>`<div class="lap"><span class="mute">${(c.dist/1000).toFixed(1)}km</span><span>基準${c.base}　${(c.log||[]).map(l=>l.ok?'●':'×').join('')}${'○'.repeat(Math.max(0,c.max-(c.log||[]).length))}</span><span class="num">${c.cleared}/${c.max}</span></div>`).join('');
  let gh='';if(r.ghost){gh=r.ghost.diff!=null?`前回（${dlabel(r.ghost.start)}）より <b>${r.ghost.diff>=0?'+':'−'}${Math.abs(r.ghost.diff)}m</b>`:`前回（${dlabel(r.ghost.start)}）の時間を超えて走りました`}
  return `<b>遊び</b><div class="sum">
   <div><small>シンクロ率</small><span class="num">${r.sync!=null?r.sync+'%':'---'}</span></div>
