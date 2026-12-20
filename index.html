@@ -178,7 +178,7 @@ function store(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
 const msg=t=>{$('runMsg').textContent=t};
 
 /* ---------- 設定 ---------- */
-const DEF={startBpm:168,targetPace:340,goalKm:0,surgeEvery:2.5,surgeDur:90,surgeBoost:8,adjust:8,kmChime:true,voice:true,kmSwitch:false,sim:false,stable:true};
+const DEF={startBpm:168,targetPace:340,goalKm:0,surgeEvery:2.5,surgeDur:90,surgeBoost:8,adjust:8,kmChime:true,voice:true,kmSwitch:false,sim:false,stable:true,xfade:true};
 let S=Object.assign({},DEF,load('rundj.settings',{}));
 const FIELDS=[
  ['startBpm','走り出しのBPM','number','ピッチが測れるまでの選曲の目安'],
@@ -191,7 +191,8 @@ const FIELDS=[
  ['kmChime','1kmごとにチャイム','check',''],
  ['voice','1kmごとにラップを読み上げ','check',''],
  ['kmSwitch','1kmごとに曲を替える','check',''],
- ['stable','音の安定優先（iPhone向け）','check','オンにすると、曲のつなぎはクロスフェードせずに切り替え、速さは1%刻みで数秒おきに変えます。音が途切れるときはオンにしてください'],
+ ['xfade','曲をフェードでつなぐ','check','オンで3秒かけて曲を入れ替えます。音が途切れるときはオフにしてください'],
+ ['stable','速さを段階的に変える（iPhone向け）','check','オンにすると、曲の速さを1%刻みで5秒おきに変えます。音が途切れにくくなります'],
  ['sim','シミュレーションモード','check','家で試す用。GPSとセンサーの代わりにスライダーで動かします'],
 ];
 function renderSet(){
@@ -205,7 +206,7 @@ $('setForm').addEventListener('change',e=>{
  if(f[2]==='check')S[k]=e.target.checked;
  else if(f[2]==='pace'){const m=e.target.value.match(/^(\d+)[:'](\d{1,2})/);S[k]=m?(+m[1])*60+(+m[2]):0}
  else S[k]=parseFloat(e.target.value)||0;
- store('rundj.settings',S);$('sim').hidden=!S.sim;
+ store('rundj.settings',S);$('sim').hidden=!S.sim;libInfo();
 });
 
 /* ---------- 画面切り替え ---------- */
@@ -288,8 +289,13 @@ const setHint=(id,t)=>{const h=document.querySelector(`.song[data-id="${id}"] .h
 
 /* ---------- ライブラリ画面 ---------- */
 const EN=['','チル','ふつう','アゲ'];
-function libInfo(){$('libInfo').textContent=songs.length?`${songs.length}曲（BPM設定済み ${songs.filter(s=>s.bpm>0).length}曲）`:'まだ曲がありません'}
-function runHint(b){return b&&b<115?'走りでは×2で合わせます':''}
+function libInfo(){
+ if(!songs.length){$('libInfo').textContent='まだ曲がありません';return}
+ const b=S.startBpm,su=b+S.surgeBoost,ok=songs.filter(s=>s.bpm>0);
+ const n1=ok.filter(s=>fits(s,b)).length,n2=ok.filter(s=>fits(s,su)).length;
+ $('libInfo').innerHTML=`${songs.length}曲（BPM設定済み ${ok.length}曲）<br>ピッチ${b}に合わせられる曲：<b>${n1}曲</b>　サージ（${su}）用：<b>${n2}曲</b><br>${n1<20?'1時間走るなら、合わせられる曲が20曲以上あると曲がかぶりにくくなります':''}`;
+}
+function runHint(b){if(!b)return '';const f=[S.startBpm,S.startBpm+S.surgeBoost].some(t=>Math.abs(t/effBpm(b,t)-1)<=lim()+0.001);return (b<115?'走りでは×2で合わせます　':'')+(f?'':'今のピッチには合わせられません')}
 function renderLib(){
  const list=[...songs].sort((a,b)=>(a.bpm||999)-(b.bpm||999));
  $('libList').innerHTML=list.map(s=>`<div class="song" data-id="${esc(s.id)}">
@@ -351,7 +357,7 @@ function silentWav(){const n=800,b=new ArrayBuffer(44+n*2),v=new DataView(b);con
 const SILENT=silentWav();
 function makeDeck(){
  const a=new Audio();a.preload='auto';a.preservesPitch=true;a.webkitPreservesPitch=true;a.playsInline=true;
- let g=null;if(!S.stable){g=ctx.createGain();g.gain.value=0;ctx.createMediaElementSource(a).connect(g);g.connect(master)}
+ let g=null;if(S.xfade){g=ctx.createGain();g.gain.value=0;ctx.createMediaElementSource(a).connect(g);g.connect(master)}
  const d={a,g,url:null,song:null,eff:0,ending:false,lastRate:0};
  a.addEventListener('ended',()=>{if(R.active&&decks[cur]===d&&!d.ending){d.ending=true;nextSong(R.paused?'休憩':'通常')}});
  a.addEventListener('playing',()=>{if(d.want&&Math.abs(a.playbackRate-d.want)>0.001)a.playbackRate=d.want;d.want=0});
@@ -371,17 +377,22 @@ function startTrack(song,reason,target,gain=1){
  else{nd.a.play().catch(err=>msg('再生できませんでした：'+err.message));
  const t=ctx.currentTime;
  nd.g.gain.cancelScheduledValues(t);nd.g.gain.setValueAtTime(0,t);nd.g.gain.linearRampToValueAtTime(gain,t+3);}
- if(nd.g&&od&&od.song){const os2=od.song;od.g.gain.cancelScheduledValues(t);od.g.gain.setValueAtTime(od.g.gain.value,t);od.g.gain.linearRampToValueAtTime(0,t+3);setTimeout(()=>{if(od.song===os2&&decks[cur]!==od)od.a.pause()},3300)}
- cur=ni;R.reason=reason;R.played.add(song.id);R.drift=0;
+ if(nd.g&&od&&od.song){const t=ctx.currentTime,os2=od.song;od.g.gain.cancelScheduledValues(t);od.g.gain.setValueAtTime(od.g.gain.value,t);od.g.gain.linearRampToValueAtTime(0,t+3);setTimeout(()=>{if(od.song===os2&&decks[cur]!==od)od.a.pause()},3300)}
+ cur=ni;R.reason=reason;R.lastPlayed[song.id]=R.setlist.length;R.drift=0;
  R.setlist.push({t:R.moving,dist:R.dist,title:song.title,artist:song.artist,bpm:song.bpm,eff:nd.eff,play0:nd.eff*r,cad:R.cad>0?Math.round(R.cadSm):0,reason,sum:0,n:0});
  if('mediaSession' in navigator&&window.MediaMetadata){try{navigator.mediaSession.metadata=new MediaMetadata({title:song.title,artist:song.artist,album:'RUN DJ'})}catch(e){}}
 }
+const fits=(s,t)=>Math.abs(t/effBpm(s.bpm,t)-1)<=lim()+0.001;
 function pick(target,en,rest){
  const pool=songs.filter(s=>s.bpm>0);if(!pool.length)return null;
- const curId=decks[cur]?.song?.id;
- let cand=pool.filter(s=>!R.played.has(s.id));
- if(!cand.length){R.played.clear();cand=pool.filter(s=>s.id!==curId)}
- if(!cand.length)cand=pool;
+ const curId=decks[cur]?.song?.id,lp=R.lastPlayed||{};
+ /* テンポが合う曲だけを候補にする。合う曲がなければ全曲から */
+ let base=rest?pool:pool.filter(s=>fits(s,target));
+ if(!base.length)base=pool;
+ let cand=base.filter(s=>!(s.id in lp)&&s.id!==curId);
+ /* 合う曲を使い切ったら、合わない曲に行かず、合う曲の中で一番前に流した曲から再利用 */
+ if(!cand.length){const others=base.filter(s=>s.id!==curId).sort((a,b)=>lp[a.id]-lp[b.id]);cand=others.slice(0,Math.max(1,Math.ceil(others.length/2)))}
+ if(!cand.length)cand=base;
  let best=null,bs=1e9;
  for(const s of cand){const dev=rest?0:Math.abs(target/effBpm(s.bpm,target)-1);
   const sc=dev*20+(dev>lim()?5:0)+Math.abs((s.energy||2)-en)*1.2+Math.random()*0.6;
@@ -389,13 +400,14 @@ function pick(target,en,rest){
  return best;
 }
 const HIGH={'サージ':3,'ブースト':3,'フィナーレ':3,'再開':3,'休憩':1,'スタート':2};
-function nextSong(reason){
+function nextSong(reason,needFit){
  const now=nowS();let target=targetBpm(now);
  let en=HIGH[reason]??[2,2,3][R.normIdx++%3];
  if(reason==='ブースト')target=Math.round((R.cadSm||S.startBpm)+4);
  const s=pick(target,en,reason==='休憩');
- if(!s){msg('BPMが設定された曲がありません');return}
- startTrack(s,reason,target,reason==='休憩'?0.55:1);
+ if(!s){msg('BPMが設定された曲がありません');return false}
+ if(needFit&&(!fits(s,target)||s.id===decks[cur]?.song?.id))return false;
+ startTrack(s,reason,target,reason==='休憩'?0.55:1);return true;
 }
 function targetBpm(now){return R.surgeUntil>now?R.surgeTarget:(R.cadSm||S.startBpm)}
 
@@ -442,7 +454,7 @@ function updatePace(){
 let R={active:false};
 let timer=null,geoId=null,wake=null;
 function newRun(){return {active:true,started:false,paused:true,startWall:Date.now(),lastTick:nowS(),moving:0,dist:0,track:[],mot:[],motOK:false,gpsAcc:0,lastPos:null,
- cad:0,cadSm:0,pace:0,speed:0,kmDone:0,lastKmMoving:0,laps:[],setlist:[],played:new Set(),surgeUntil:0,surgeTarget:0,nextSurge:S.surgeEvery*1000,
+ cad:0,cadSm:0,pace:0,speed:0,kmDone:0,lastKmMoving:0,laps:[],setlist:[],lastPlayed:{},lastDriftSwitch:-999,surgeUntil:0,surgeTarget:0,nextSurge:S.surgeEvery*1000,
  boostSlow:0,boostCool:0,finale:false,goalDone:false,stillFor:0,moveFor:0,drift:0,normIdx:0,cadSum:0,cadN:0,reason:'',simStop:false}}
 
 async function getWake(){try{if(navigator.wakeLock)wake=await navigator.wakeLock.request('screen')}catch(e){}}
@@ -452,7 +464,7 @@ $('bStart').addEventListener('click',async()=>{
  if(R.active)return;
  if(!songs.some(s=>s.bpm>0)){msg('先に「曲」タブで曲を追加して、BPMを設定してください');return}
  getCtx();ctx.resume&&ctx.resume();
- if(!decks.length||decksStable!==S.stable){decks.forEach(d=>d.a.pause());decks=[makeDeck(),makeDeck()];decksStable=S.stable}
+ if(!decks.length||decksStable!==S.xfade){decks.forEach(d=>d.a.pause());decks=[makeDeck(),makeDeck()];decksStable=S.xfade}
  decks.forEach(d=>{d.a.src=SILENT;d.a.play().catch(()=>{})});
  if(prevAudio){prevAudio.pause();prevAudio=null}
  if(!S.sim&&window.DeviceMotionEvent&&typeof DeviceMotionEvent.requestPermission==='function'){
@@ -499,7 +511,7 @@ function events(now,dt){
  if(S.goalKm>0&&!R.finale&&R.dist>=S.goalKm*1000-1000){R.finale=true;R.surgeUntil=0;say('ラスト1キロ');nextSong('フィナーレ');return}
  if(S.goalKm>0&&!R.goalDone&&R.dist>=S.goalKm*1000){R.goalDone=true;chime([660,880,1320]);say('目標達成。おつかれさまでした')}
  if(!R.finale&&S.surgeEvery>0&&!R.surgeUntil&&R.dist>=R.nextSurge){R.nextSurge+=S.surgeEvery*1000;R.surgeUntil=now+S.surgeDur;R.surgeTarget=Math.round((R.cadSm||S.startBpm)+S.surgeBoost);say('サージ');nextSong('サージ');return}
- if(S.targetPace>0&&!R.surgeUntil&&!R.finale&&R.pace>0){
+ if(S.targetPace>0&&!R.surgeUntil&&!R.finale&&R.pace>0&&R.dist>=1000){
   R.boostSlow=R.pace>S.targetPace+10?R.boostSlow+dt:0;
   if(R.boostSlow>=45&&now>=R.boostCool){R.boostSlow=0;R.boostCool=now+180;nextSong('ブースト')}}
 }
@@ -511,11 +523,11 @@ function follow(dt,now){
  if(R.paused||!R.cadSm)return;
  const want=targetBpm(now)/d.eff,cl=clamp(want,1-lim(),1+lim()),step=0.006*Math.min(dt,3);
  let nr=rate;
- if(S.stable){if(Math.abs(cl-rate)>=0.01&&now-d.lastRate>=8){nr=Math.round(cl*100)/100;d.a.playbackRate=nr;d.lastRate=now}}
+ if(S.stable){if(Math.abs(cl-rate)>=0.01&&now-d.lastRate>=5){nr=Math.round(cl*100)/100;d.a.playbackRate=nr;d.lastRate=now}}
  else{nr=rate+clamp(cl-rate,-step,step);if(Math.abs(nr-rate)>0.002)d.a.playbackRate=nr}
  if(e){e.sum+=d.eff*nr;e.n++}
  if(R.cad>0&&Math.abs(want-1)>lim()+0.01)R.drift+=dt;else R.drift=0;
- if(R.drift>=15){R.drift=0;nextSong('テンポ変化')}
+ if(R.drift>=15){R.drift=0;if(now-R.lastDriftSwitch>=45&&nextSong('テンポ変化',true))R.lastDriftSwitch=now}
 }
 
 /* ---------- 走行画面の表示 ---------- */
