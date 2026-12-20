@@ -65,7 +65,7 @@ input,select{font-size:16px;color:var(--ink);background:#151210;border:1px solid
 .ctrl .wide{flex:1;min-height:56px;font-size:19px}
 </style>
 <section id="v-run" class="view">
-  <div class="top"><b>RUN <span>DJ</span> <small class="mute" style="font-size:12px">v10</small></b><span id="pPhase" class="pill">待機</span><span id="pGps" class="pill">GPS –</span><span id="pMot" class="pill">センサー –</span></div>
+  <div class="top"><b>RUN <span>DJ</span> <small class="mute" style="font-size:12px">v11</small></b><span id="pPhase" class="pill">待機</span><span id="pGps" class="pill">GPS –</span><span id="pMot" class="pill">センサー –</span></div>
   <div class="seg" id="modeSeg" role="group" aria-label="モード"><button data-m="run">ラン</button><button data-m="walk">ウォーク</button></div>
   <div class="stats">
     <div class="stat"><label id="lTime">ランニング時間</label><div id="sTime" class="num">0:00</div><small id="sElapsed">経過 0:00</small></div>
@@ -158,8 +158,9 @@ td .tag{font-size:12px}
 <section id="v-set" class="view" hidden>
   <h2>設定</h2>
   <div id="setForm"></div>
+  <button id="bSayTest" style="margin:8px 0">読み上げテスト</button>
   <p class="mute small">設定はこのブラウザに保存されます。</p>
-  <p class="mute small">RUN DJ バージョン 10（2026/12/20）</p>
+  <p class="mute small">RUN DJ バージョン 11（2026/12/20）</p>
 </section>
 
 <style>
@@ -204,7 +205,7 @@ const FIELDS=[
  ['paceMood','ペースで曲の勢いを変える','check','基準より10秒/km以上速いとアゲの曲、20秒以上遅いとチルの曲を選びます。基準は目標ペース（オフなら今日の平均ペース）。目標ペースがあるときに遅れた場合はブーストが優先されます'],
  ['x15','1.5倍でも合わせる（実験的）','check','2倍で合わない曲も、1.5倍（2拍で3歩）で合わせます'],
  ['kmChime','1kmごとにチャイム','check',''],
- ['voice','1kmごとにラップを読み上げ','check',''],
+ ['voice','1kmごとにラップを読み上げ','check','スタートを押したときに「スタート」と読み上げます。聞こえないときは、下の「読み上げテスト」を押してください'],
  ['kmSwitch','1kmごとに曲を替える','check',''],
  ['xfade','曲をフェードでつなぐ','check','オンにすると、曲をメモリに読み込んで再生する方式に切り替わり、3秒かけて曲を入れ替えます。曲の切り替えに1〜2秒かかります。電池の減りが少し増えます'],
  ['stable','速さを段階的に変える（iPhone向け）','check','フェードがオフのときだけ効きます。曲の速さを1%刻みで5秒おきに変え、音が途切れにくくします'],
@@ -422,7 +423,8 @@ class WAPlayer{
   const n=ctx.createBufferSource();n.buffer=this.buf;n.playbackRate.value=this._rate;
   const st=new AudioWorkletNode(ctx,'soundtouch-processor',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],processorOptions:{sampleBufferType:'circular'}});
   st.parameters.get('playbackRate').value=this._rate;
-  st.port.onmessage=e=>{if(e.data&&e.data.type==='metrics')this.under=e.data.underrunCount};
+  const t0=ctx.currentTime;this.base=0;this.under=0;
+  st.port.onmessage=e=>{if(!e.data||e.data.type!=='metrics')return;if(ctx.currentTime-t0<2)this.base=e.data.underrunCount;this.under=Math.max(0,e.data.underrunCount-this.base)};
   n.connect(st);st.connect(this.out);
   n.onended=()=>{if(this.node===n){this._pos=this.duration;this._clear();this.emit('ended')}};
   n.start(0,Math.min(this._pos,Math.max(0,this.buf.duration-0.1)));this._t0=ctx.currentTime;this.node=n;this.st=st;
@@ -528,7 +530,16 @@ function setPhase(ph){
 /* ---------- 合図と読み上げ ---------- */
 function duck(sec){if(!master)return;const t=ctx.currentTime;master.gain.cancelScheduledValues(t);master.gain.setValueAtTime(master.gain.value,t);master.gain.linearRampToValueAtTime(0.3,t+0.15);master.gain.setValueAtTime(0.3,t+sec);master.gain.linearRampToValueAtTime(1,t+sec+0.6)}
 function chime(notes){if(!ctx)return;duck(0.3+notes.length*0.18);notes.forEach((f,i)=>{const o=ctx.createOscillator(),g=ctx.createGain(),t=ctx.currentTime+0.15+i*0.18;o.type='sine';o.frequency.value=f;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(0.35,t+0.02);g.gain.exponentialRampToValueAtTime(0.001,t+0.5);o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+0.55)})}
-function say(text){if(!S.voice||!window.speechSynthesis)return;try{const u=new SpeechSynthesisUtterance(text);u.lang='ja-JP';u.rate=1.1;duck(Math.max(1.5,text.length*0.16));speechSynthesis.speak(u)}catch(e){}}
+/* iPhoneの読み上げは、最初の1回をタップの中で鳴らさないと、その後も黙ったままになる */
+const UTT=[];
+function say(text,force){
+ if((!S.voice&&!force)||!window.speechSynthesis)return;
+ try{if(speechSynthesis.paused)speechSynthesis.resume();
+  const u=new SpeechSynthesisUtterance(text);u.lang='ja-JP';u.rate=1.1;
+  const v=speechSynthesis.getVoices().find(x=>/^ja/i.test(x.lang));if(v)u.voice=v;
+  UTT.push(u);if(UTT.length>5)UTT.shift();
+  u.onend=u.onerror=ev=>dlog('読み上げ '+(ev.type==='end'?'完了':'失敗')+'：'+text);
+  if(ctx)duck(Math.max(1.5,text.length*0.16));speechSynthesis.speak(u);dlog('読み上げ開始：'+text)}catch(e){dlog('読み上げエラー：'+e.message)}}
 const voiceP=p=>{const r=Math.round(p);return `${Math.floor(r/60)}分${r%60}秒`};
 
 /* ---------- ピッチ（加速度センサー） ---------- */
@@ -586,6 +597,7 @@ $('bStart').addEventListener('click',async()=>{
     Web Audioの音はマナーモード（消音スイッチ）で消されるので、
     「音楽再生」扱いにして、無音を流し続けて消されないようにする */
  try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
+ if(S.voice&&window.speechSynthesis){try{speechSynthesis.cancel()}catch(e){}say('スタート')}
  if(!keepAlive){keepAlive=new Audio(SILENT);keepAlive.loop=true;keepAlive.playsInline=true}
  keepAlive.play().catch(()=>{});
  if(prevAudio){prevAudio.pause();prevAudio=null}
@@ -606,6 +618,7 @@ $('bStart').addEventListener('click',async()=>{
  $('bStart').hidden=true;$('bSkip').hidden=false;$('bEnd').hidden=false;$('bEnd').textContent='終了';
  msg('');timer=setInterval(tick,1000);render();
 });
+$('bSayTest').addEventListener('click',()=>{try{speechSynthesis.cancel()}catch(e){}say('1キロ。ラップ5分30秒',true)});
 $('modeSeg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||R.active)return;S.mode=b.dataset.m;store('rundj.settings',S);render()});
 $('bSkip').addEventListener('click',()=>{if(R.active&&R.started)nextSong(R.paused?'休憩':'スキップ')});
 let endArm=false;
@@ -719,7 +732,7 @@ function render(){
  if(R.active&&P('goalKm')>0&&!R.goalDone)ev.push(`ゴールまで ${Math.max(0,P('goalKm')-mainD()/1000).toFixed(2)} km`);
  $('nextEv').innerHTML=ev.join('　/　');
  $('diag').hidden=!S.diag;
- if(S.diag){const d2=decks[cur];$('diag').textContent=`再生方式:${engine==='wa'?'フェード用エンジン':'通常'} 段階:${S.stable&&engine!=='wa'?'オン':'オフ'} 音程維持:${d2?String(d2.a.preservesPitch??d2.a.webkitPreservesPitch):'-'}${engine==='wa'&&d2?' 音切れ回数:'+(d2.a.under||0):''}\n音声:${ctx?ctx.state:'-'} 種類:${navigator.audioSession?navigator.audioSession.type:'非対応'} 無音ループ:${keepAlive&&!keepAlive.paused?'再生中':'停止'}\n今の速さ:${d2?d2.a.playbackRate.toFixed(3):'-'} 狙い:${d2&&d2.rate?d2.rate.toFixed(3):'-'}\n`+DG.slice().reverse().join('\n')}
+ if(S.diag){const d2=decks[cur];$('diag').textContent=`再生方式:${engine==='wa'?'フェード用エンジン':'通常'} 段階:${S.stable&&engine!=='wa'?'オン':'オフ'} 音程維持:${d2?String(d2.a.preservesPitch??d2.a.webkitPreservesPitch):'-'}${engine==='wa'&&d2?' 再生中の音切れ:'+(d2.a.under||0):''}\n音声:${ctx?ctx.state:'-'} 種類:${navigator.audioSession?navigator.audioSession.type:'非対応'} 無音ループ:${keepAlive&&!keepAlive.paused?'再生中':'停止'}\n今の速さ:${d2?d2.a.playbackRate.toFixed(3):'-'} 狙い:${d2&&d2.rate?d2.rate.toFixed(3):'-'}\n`+DG.slice().reverse().join('\n')}
 }
 
 /* ---------- 終了と記録 ---------- */
