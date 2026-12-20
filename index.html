@@ -37,7 +37,8 @@ input,select{font-size:16px;color:var(--ink);background:#151210;border:1px solid
 .stat{background:var(--card);border-radius:14px;padding:10px 12px}
 .stat label{display:block;font-size:13px;color:var(--mute)}
 .stat .num{font-size:clamp(40px,13vw,64px);line-height:1}
-.stat small{color:var(--mute);font-size:13px}
+.stat small{color:var(--mute);font-size:13px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+@media(max-width:400px){.stat{padding-inline:10px}.stat small{font-size:11.5px}}
 .now{margin-top:10px;background:linear-gradient(160deg,#2a1a12,#1b1715 60%);border:1px solid #3a2518;border-radius:16px;padding:14px}
 .tag{display:inline-block;font-size:13px;font-weight:700;padding:2px 10px;border-radius:99px;background:#3a2a22;color:var(--ink)}
 .tag.surge,.tag.boost,.tag.finale{background:var(--acc);color:#1a0d06}
@@ -65,7 +66,7 @@ input,select{font-size:16px;color:var(--ink);background:#151210;border:1px solid
 .ctrl .wide{flex:1;min-height:56px;font-size:19px}
 </style>
 <section id="v-run" class="view">
-  <div class="top"><b>RUN <span>DJ</span> <small class="mute" style="font-size:12px">v11</small></b><span id="pPhase" class="pill">待機</span><span id="pGps" class="pill">GPS –</span><span id="pMot" class="pill">センサー –</span></div>
+  <div class="top"><b>RUN <span>DJ</span> <small class="mute" style="font-size:12px">v12</small></b><span id="pPhase" class="pill">待機</span><span id="pGps" class="pill">GPS –</span><span id="pMot" class="pill">センサー –</span></div>
   <div class="seg" id="modeSeg" role="group" aria-label="モード"><button data-m="run">ラン</button><button data-m="walk">ウォーク</button></div>
   <div class="stats">
     <div class="stat"><label id="lTime">ランニング時間</label><div id="sTime" class="num">0:00</div><small id="sElapsed">経過 0:00</small></div>
@@ -160,7 +161,7 @@ td .tag{font-size:12px}
   <div id="setForm"></div>
   <button id="bSayTest" style="margin:8px 0">読み上げテスト</button>
   <p class="mute small">設定はこのブラウザに保存されます。</p>
-  <p class="mute small">RUN DJ バージョン 11（2026/12/20）</p>
+  <p class="mute small">RUN DJ バージョン 12（2026/12/20）</p>
 </section>
 
 <style>
@@ -192,7 +193,7 @@ const DG=[];function dlog(t){if(!S.diag)return;const m=R&&R.active?fmtT(nowS()-R
 
 /* ---------- 設定 ---------- */
 const MDEF={run:{startBpm:172,targetPace:340,goalKm:0,surgeEvery:2.5,surgeBoost:8},walk:{startBpm:115,targetPace:0,goalKm:0,surgeEvery:1,surgeBoost:5}};
-const DEF={mode:'run',surgeDur:90,adjust:8,kmChime:true,voice:true,kmSwitch:false,sim:false,stable:true,xfade:true,paceMood:true,x15:false,diag:false};
+const DEF={mode:'run',surgeDur:90,adjust:8,kmChime:true,voice:true,kmSwitch:false,sim:false,stable:true,xfade:true,paceMood:true,x15:false,diag:false,voiceRate:0.9};
 const ST=load('rundj.settings',{});
 let S=Object.assign({},DEF,ST);
 {const old={};['startBpm','targetPace','goalKm','surgeEvery','surgeBoost'].forEach(k=>{if(ST[k]!=null&&!ST.modes)old[k]=ST[k]});
@@ -205,6 +206,7 @@ const FIELDS=[
  ['paceMood','ペースで曲の勢いを変える','check','基準より10秒/km以上速いとアゲの曲、20秒以上遅いとチルの曲を選びます。基準は目標ペース（オフなら今日の平均ペース）。目標ペースがあるときに遅れた場合はブーストが優先されます'],
  ['x15','1.5倍でも合わせる（実験的）','check','2倍で合わない曲も、1.5倍（2拍で3歩）で合わせます'],
  ['kmChime','1kmごとにチャイム','check',''],
+ ['voiceRate','読み上げの速さ','number','1が標準。小さいほどゆっくり（0.5〜1.5）'],
  ['voice','1kmごとにラップを読み上げ','check','スタートを押したときに「スタート」と読み上げます。聞こえないときは、下の「読み上げテスト」を押してください'],
  ['kmSwitch','1kmごとに曲を替える','check',''],
  ['xfade','曲をフェードでつなぐ','check','オンにすると、曲をメモリに読み込んで再生する方式に切り替わり、3秒かけて曲を入れ替えます。曲の切り替えに1〜2秒かかります。電池の減りが少し増えます'],
@@ -535,11 +537,11 @@ const UTT=[];
 function say(text,force){
  if((!S.voice&&!force)||!window.speechSynthesis)return;
  try{if(speechSynthesis.paused)speechSynthesis.resume();
-  const u=new SpeechSynthesisUtterance(text);u.lang='ja-JP';u.rate=1.1;
+  const u=new SpeechSynthesisUtterance(text);u.lang='ja-JP';u.rate=clamp(S.voiceRate||0.9,0.5,1.5);
   const v=speechSynthesis.getVoices().find(x=>/^ja/i.test(x.lang));if(v)u.voice=v;
   UTT.push(u);if(UTT.length>5)UTT.shift();
   u.onend=u.onerror=ev=>dlog('読み上げ '+(ev.type==='end'?'完了':'失敗')+'：'+text);
-  if(ctx)duck(Math.max(1.5,text.length*0.16));speechSynthesis.speak(u);dlog('読み上げ開始：'+text)}catch(e){dlog('読み上げエラー：'+e.message)}}
+  if(ctx)duck(Math.max(1.5,text.length*0.16/clamp(S.voiceRate||0.9,0.5,1.5)));speechSynthesis.speak(u);dlog('読み上げ開始：'+text)}catch(e){dlog('読み上げエラー：'+e.message)}}
 const voiceP=p=>{const r=Math.round(p);return `${Math.floor(r/60)}分${r%60}秒`};
 
 /* ---------- ピッチ（加速度センサー） ---------- */
@@ -701,8 +703,8 @@ function render(){
  $('lTime').textContent=runM?'ラン時間':'時間';$('lDist').textContent=runM?'ラン距離 km':'距離 km';
  $('sTime').textContent=fmtT(R.active?mainT():0);
  $('sDist').textContent=((R.active?mainD():0)/1000).toFixed(2);
- const el2='経過 '+fmtT(R.active?now-R.startWall/1000:0);
- $('sElapsed').textContent=runM&&R.active?`合計 ${(R.dist/1000).toFixed(2)}km ・ ${el2}`:el2;
+ const el2='経過'+fmtT(R.active?now-R.startWall/1000:0);
+ $('sElapsed').textContent=runM&&R.active?`合計${(R.dist/1000).toFixed(2)}km・${el2}`:el2;
  const ph=!R.active?'待機':!R.started?'スタート待ち':R.paused?'休憩中':!runM?'ウォーク中':R.phase==='run'?'ラン中':walkReason()+'中';
  $('pPhase').textContent=ph;$('pPhase').classList.toggle('ph',R.active&&R.phase==='run'&&!R.paused);
  $('sPace').textContent=R.paused?`--'--"`:fmtP(R.pace);
