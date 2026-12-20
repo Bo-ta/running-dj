@@ -65,7 +65,7 @@ input,select{font-size:16px;color:var(--ink);background:#151210;border:1px solid
 .ctrl .wide{flex:1;min-height:56px;font-size:19px}
 </style>
 <section id="v-run" class="view">
-  <div class="top"><b>RUN <span>DJ</span> <small class="mute" style="font-size:12px">v9</small></b><span id="pPhase" class="pill">待機</span><span id="pGps" class="pill">GPS –</span><span id="pMot" class="pill">センサー –</span></div>
+  <div class="top"><b>RUN <span>DJ</span> <small class="mute" style="font-size:12px">v10</small></b><span id="pPhase" class="pill">待機</span><span id="pGps" class="pill">GPS –</span><span id="pMot" class="pill">センサー –</span></div>
   <div class="seg" id="modeSeg" role="group" aria-label="モード"><button data-m="run">ラン</button><button data-m="walk">ウォーク</button></div>
   <div class="stats">
     <div class="stat"><label id="lTime">ランニング時間</label><div id="sTime" class="num">0:00</div><small id="sElapsed">経過 0:00</small></div>
@@ -159,7 +159,7 @@ td .tag{font-size:12px}
   <h2>設定</h2>
   <div id="setForm"></div>
   <p class="mute small">設定はこのブラウザに保存されます。</p>
-  <p class="mute small">RUN DJ バージョン 9（2026/12/20）</p>
+  <p class="mute small">RUN DJ バージョン 10（2026/12/20）</p>
 </section>
 
 <style>
@@ -381,7 +381,7 @@ $('libList').addEventListener('change',e=>{
 });
 
 /* ---------- 音の再生（2デッキでクロスフェード） ---------- */
-let ctx=null,master=null,decks=[],cur=-1;
+let ctx=null,master=null,decks=[],cur=-1,keepAlive=null;
 function getCtx(){if(!ctx){ctx=new (window.AudioContext||window.webkitAudioContext)();master=ctx.createGain();master.connect(ctx.destination)}return ctx}
 function silentWav(){const n=800,b=new ArrayBuffer(44+n*2),v=new DataView(b);const w=(o,s)=>[...s].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));
  w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,8000,true);v.setUint32(28,16000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
@@ -582,8 +582,12 @@ $('bStart').addEventListener('click',async()=>{
  try{document.activeElement&&document.activeElement.blur&&document.activeElement.blur()}catch(e){}
  if(!songs.some(s=>s.bpm>0)){msg('先に「曲」タブで曲を追加して、BPMを設定してください');return}
  getCtx();ctx.resume&&ctx.resume();
- /* iPhoneで音を出せるように、タップの中で一度鳴らしておく */
- {const u=new Audio(SILENT);u.play().catch(()=>{})}
+ /* iPhoneで音を出せるように、タップの中で一度鳴らしておく。
+    Web Audioの音はマナーモード（消音スイッチ）で消されるので、
+    「音楽再生」扱いにして、無音を流し続けて消されないようにする */
+ try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
+ if(!keepAlive){keepAlive=new Audio(SILENT);keepAlive.loop=true;keepAlive.playsInline=true}
+ keepAlive.play().catch(()=>{});
  if(prevAudio){prevAudio.pause();prevAudio=null}
  if(!S.sim&&window.DeviceMotionEvent&&typeof DeviceMotionEvent.requestPermission==='function'){
   try{const r=await DeviceMotionEvent.requestPermission();if(r!=='granted')msg('モーションセンサーが許可されていません。ピッチはGPSの速さだけで判断します')}catch(e){}}
@@ -715,7 +719,7 @@ function render(){
  if(R.active&&P('goalKm')>0&&!R.goalDone)ev.push(`ゴールまで ${Math.max(0,P('goalKm')-mainD()/1000).toFixed(2)} km`);
  $('nextEv').innerHTML=ev.join('　/　');
  $('diag').hidden=!S.diag;
- if(S.diag){const d2=decks[cur];$('diag').textContent=`再生方式:${engine==='wa'?'フェード用エンジン':'通常'} 段階:${S.stable&&engine!=='wa'?'オン':'オフ'} 音程維持:${d2?String(d2.a.preservesPitch??d2.a.webkitPreservesPitch):'-'}${engine==='wa'&&d2?' 音切れ回数:'+(d2.a.under||0):''}\n今の速さ:${d2?d2.a.playbackRate.toFixed(3):'-'} 狙い:${d2&&d2.rate?d2.rate.toFixed(3):'-'}\n`+DG.slice().reverse().join('\n')}
+ if(S.diag){const d2=decks[cur];$('diag').textContent=`再生方式:${engine==='wa'?'フェード用エンジン':'通常'} 段階:${S.stable&&engine!=='wa'?'オン':'オフ'} 音程維持:${d2?String(d2.a.preservesPitch??d2.a.webkitPreservesPitch):'-'}${engine==='wa'&&d2?' 音切れ回数:'+(d2.a.under||0):''}\n音声:${ctx?ctx.state:'-'} 種類:${navigator.audioSession?navigator.audioSession.type:'非対応'} 無音ループ:${keepAlive&&!keepAlive.paused?'再生中':'停止'}\n今の速さ:${d2?d2.a.playbackRate.toFixed(3):'-'} 狙い:${d2&&d2.rate?d2.rate.toFixed(3):'-'}\n`+DG.slice().reverse().join('\n')}
 }
 
 /* ---------- 終了と記録 ---------- */
@@ -724,6 +728,7 @@ function finishRun(){
  window.removeEventListener('devicemotion',onMotion);
  if(geoId!=null){navigator.geolocation.clearWatch(geoId);geoId=null}
  if(wake){wake.release().catch(()=>{});wake=null}
+ setTimeout(()=>{try{keepAlive&&keepAlive.pause()}catch(e){}},2200);
  if(ctx){const t=ctx.currentTime;decks.forEach(d=>{if(!d.g){d.a.pause();return}d.g.gain.cancelScheduledValues(t);d.g.gain.setValueAtTime(d.g.gain.value,t);d.g.gain.linearRampToValueAtTime(0,t+2)});setTimeout(()=>decks.forEach(d=>d.a.pause()),2100)}
  const partKm=(mainD()-R.kmDone*1000)/1000;
  const laps=R.laps.map((t,i)=>({km:1,t,n:i+1}));
