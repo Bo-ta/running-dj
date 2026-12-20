@@ -78,7 +78,7 @@ input,select{font-size:16px;color:var(--ink);background:#151210;border:1px solid
 .ctrl .wide{flex:1;min-height:56px;font-size:19px}
 </style>
 <section id="v-run" class="view">
-  <div class="top"><b>RUN <span>DJ</span> <small class="mute" style="font-size:12px">v14</small></b><span id="pPhase" class="pill">待機</span><span id="pGps" class="pill">GPS –</span><span id="pMot" class="pill">センサー –</span></div>
+  <div class="top"><b>RUN <span>DJ</span> <small class="mute" style="font-size:12px">v16</small></b><span id="pPhase" class="pill">待機</span><span id="pGps" class="pill">GPS –</span><span id="pMot" class="pill">センサー –</span></div>
   <div class="seg" id="modeSeg" role="group" aria-label="モード"><button data-m="run">ラン</button><button data-m="walk">ウォーク</button></div>
   <div class="stats">
     <div class="stat"><label id="lTime">ランニング時間</label><div id="sTime" class="num">0:00</div><small id="sElapsed">経過 0:00</small></div>
@@ -180,7 +180,7 @@ td .tag{font-size:12px}
   <div id="setForm"></div>
   <button id="bSayTest" style="margin:8px 0">読み上げテスト</button>
   <p class="mute small">設定はこのブラウザに保存されます。</p>
-  <p class="mute small">RUN DJ バージョン 14（2026/12/20）</p>
+  <p class="mute small">RUN DJ バージョン 16（2026/12/21）</p>
 </section>
 
 <style>
@@ -212,7 +212,7 @@ const DG=[];function dlog(t){if(!S.diag)return;const m=R&&R.active?fmtT(nowS()-R
 
 /* ---------- 設定 ---------- */
 const MDEF={run:{startBpm:172,targetPace:340,goalKm:0,surgeEvery:2.5,surgeBoost:8},walk:{startBpm:115,targetPace:0,goalKm:0,surgeEvery:1,surgeBoost:5}};
-const DEF={mode:'run',surgeDur:90,adjust:8,kmChime:true,voice:true,kmSwitch:false,sim:false,stable:true,xfade:true,paceMood:true,x15:false,diag:false,voiceRate:0.9,chal:true,chalEvery:3,chalStep:2,chalStepSec:20,chalMax:5,fire:true,ghost:true,dropFx:true,dropKm:false};
+const DEF={mode:'run',surgeDur:90,adjust:8,kmChime:true,voice:true,kmSwitch:false,sim:false,stable:true,xfade:true,paceMood:true,x15:false,diag:false,voiceRate:0.9,onlyFaster:false,chalGuide:true,chal:true,chalEvery:3,chalStep:2,chalStepSec:20,chalMax:5,fire:true,ghost:true,dropFx:true,dropKm:false};
 const ST=load('rundj.settings',{});
 let S=Object.assign({},DEF,ST);
 {const old={};['startBpm','targetPace','goalKm','surgeEvery','surgeBoost'].forEach(k=>{if(ST[k]!=null&&!ST.modes)old[k]=ST[k]});
@@ -229,6 +229,7 @@ const FIELDS=[
  ['voice','1kmごとにラップを読み上げ','check','スタートを押したときに「スタート」と読み上げます。聞こえないときは、下の「読み上げテスト」を押してください'],
  ['kmSwitch','1kmごとに曲を替える','check',''],
  ['xfade','曲をフェードでつなぐ','check','オンにすると、曲をメモリに読み込んで再生する方式に切り替わり、3秒かけて曲を入れ替えます。曲の切り替えに1〜2秒かかります。電池の減りが少し増えます'],
+ ['onlyFaster','曲を遅くしない（雑音対策）','check','フェードがオンのとき、曲を元の速さより遅くしません。遅くしたときのプチプチ音は消えますが、合わせられる曲が減ります'],
  ['stable','速さを段階的に変える（iPhone向け）','check','フェードがオフのときだけ効きます。曲の速さを1%刻みで5秒おきに変え、音が途切れにくくします'],
  ['diag','診断表示','check','曲の速さが変わった記録を走る画面に表示します（不具合の調査用）'],
  ['sim','シミュレーションモード','check','家で試す用。GPSとセンサーの代わりにスライダーで動かします'],
@@ -239,6 +240,7 @@ const PFIELDS=[
  ['chalStep','1段で上がるBPM','number',''],
  ['chalStepSec','1段の長さ 秒','number',''],
  ['chalMax','最大の段数','number',''],
+ ['chalGuide','チャレンジの音ガイド','check','各段の始めと、目標に届いていないあいだ、目標テンポのクリック音を鳴らします。届くとクリックが止まり「ポロン」と鳴ります'],
  ['fire','焚き火ゲージ','check','テンポに合わせて走ると焚き火が育ちます'],
  ['ghost','ゴースト走（前回の自分と競争）','check','同じモードの前回の記録と競います'],
  ['dropFx','DJドロップ演出','check','チャレンジの前に音がこもってから一気に戻ります（フェードがオンのときだけ）'],
@@ -360,7 +362,7 @@ function libInfo(){
  const n1=ok.filter(s=>fits(s,b)).length,n2=ok.filter(s=>fits(s,su)).length,n3=ok.filter(s=>fits(s,w)).length;
  $('libInfo').innerHTML=`${songs.length}曲（BPM設定済み ${ok.length}曲）<br>ラン（ピッチ${b}）に合う曲：<b>${n1}曲</b>　サージ（${su}）用：<b>${n2}曲</b><br>ウォーク（ピッチ${w}）に合う曲：<b>${n3}曲</b><br>${n1<20?'1時間走るなら、ランに合う曲が20曲以上あると曲がかぶりにくくなります':''}`;
 }
-function runHint(b){if(!b)return '';const ok=t=>Math.abs(t/effBpm(b,t)-1)<=lim()+0.001,R0=S.modes.run,r=ok(R0.startBpm)||ok(R0.startBpm+R0.surgeBoost),w=ok(S.modes.walk.startBpm);
+function runHint(b){if(!b)return '';const ok=t=>rateOK(t/effBpm(b,t)),R0=S.modes.run,r=ok(R0.startBpm)||ok(R0.startBpm+R0.surgeBoost),w=ok(S.modes.walk.startBpm);
  return r&&w?'ラン・ウォーク両方に使えます':r?'ラン用':w?'ウォーク用':'ラン・ウォークどちらにも合いません（休憩用にどうぞ）'}
 function renderLib(){
  const list=[...songs].sort((a,b)=>(a.bpm||999)-(b.bpm||999));
@@ -429,6 +431,12 @@ function drumroll(sec){if(!ctx)return;if(!noiseBuf){noiseBuf=ctx.createBuffer(1,
   const n=ctx.createBufferSource();n.buffer=noiseBuf;const bp=ctx.createBiquadFilter();bp.type='bandpass';bp.frequency.value=1800;bp.Q.value=0.9;const g=ctx.createGain();
   g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(0.12+0.3*p,t+0.004);g.gain.exponentialRampToValueAtTime(0.0001,t+0.07);
   n.connect(bp);bp.connect(g);g.connect(ctx.destination);n.start(t);n.stop(t+0.08);t+=iv}}
+/* チャレンジの音ガイド */
+function wood(t,v){const o=ctx.createOscillator(),g=ctx.createGain();o.type='triangle';o.frequency.setValueAtTime(1150,t);o.frequency.exponentialRampToValueAtTime(800,t+0.05);g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(v,t+0.003);g.gain.exponentialRampToValueAtTime(0.0001,t+0.07);o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+0.08)}
+function guideClicks(C){if(!ctx)return;const now=ctx.currentTime,iv=60/C.target;
+ if(!C.nextClick||C.nextClick<now)C.nextClick=now+0.05;
+ while(C.nextClick<now+1.25){const n=C.clickN=(C.clickN||0)+1;wood(C.nextClick,n%2?0.32:0.18);C.nextClick+=iv}}
+function okSound(){if(!ctx)return;[1320,1760].forEach((f,i)=>{const o=ctx.createOscillator(),g=ctx.createGain(),t=ctx.currentTime+0.05+i*0.09;o.type='sine';o.frequency.value=f;g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(0.25,t+0.01);g.gain.exponentialRampToValueAtTime(0.0001,t+0.35);o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+0.4)})}
 function blip(){if(!ctx)return;const o=ctx.createOscillator(),g=ctx.createGain(),t=ctx.currentTime;o.type='square';o.frequency.setValueAtTime(1200,t);o.frequency.exponentialRampToValueAtTime(1900,t+0.08);g.gain.setValueAtTime(0.12,t);g.gain.exponentialRampToValueAtTime(0.001,t+0.15);o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+0.16)}
 function silentWav(){const n=800,b=new ArrayBuffer(44+n*2),v=new DataView(b);const w=(o,s)=>[...s].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));
  w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,8000,true);v.setUint32(28,16000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
@@ -491,12 +499,17 @@ function makeDeck(){
  a.addEventListener('loadedmetadata',fix);a.addEventListener('playing',fix);
  return d;
 }
-function effBpm(b,t){const c=[b,b*2,b/2];if(S.x15)c.push(b*1.5,b/1.5);return c.reduce((x,y)=>Math.abs(Math.log(t/y))<Math.abs(Math.log(t/x))?y:x)}
 const lim=()=>S.adjust/100;
+/* 速さを変えられる範囲。フェード用エンジンで「遅くしない」がオンなら、1倍より遅くはしない（遅くすると雑音が出やすいため） */
+const loR=()=>S.xfade&&S.onlyFaster?1:1-lim(),hiR=()=>1+lim();
+const rateOK=(r,tol=0.001)=>r>=loR()-tol&&r<=hiR()+tol;
+function effBpm(b,t){const c=[b,b*2,b/2];if(S.x15)c.push(b*1.5,b/1.5);
+ const near=(x,y)=>Math.abs(Math.log(t/y))<Math.abs(Math.log(t/x))?y:x,ok=c.filter(x=>rateOK(t/x));
+ return (ok.length?ok:c).reduce(near)}
 function startTrack(song,reason,target,gain=1){
  const od=decks[cur],ni=cur===0?1:0,nd=decks[ni];
  const eff=reason==='休憩'?song.bpm:effBpm(song.bpm,target);
- const r=reason==='休憩'?1:clamp(target/eff,1-lim(),1+lim());
+ const r=reason==='休憩'?1:clamp(target/eff,loR(),hiR());
  /* 先に状態と表示を切り替える（音の処理で失敗しても表示がずれないように） */
  dlog(`${nd.n} 曲を開始「${song.title}」速さ${r.toFixed(3)}`);
  cur=ni;nd.song=song;nd.eff=eff;nd.rate=r;nd.ending=false;nd.lastRate=nowS();
@@ -517,7 +530,7 @@ function startTrack(song,reason,target,gain=1){
  }catch(err){msg('曲の切り替えでエラー：'+err.message)}
  if('mediaSession' in navigator&&window.MediaMetadata){try{navigator.mediaSession.metadata=new MediaMetadata({title:song.title,artist:song.artist,album:'RUN DJ'})}catch(e){}}
 }
-const fits=(s,t)=>Math.abs(t/effBpm(s.bpm,t)-1)<=lim()+0.001;
+const fits=(s,t)=>rateOK(t/effBpm(s.bpm,t));
 function pick(target,en,rest){
  const pool=songs.filter(s=>s.bpm>0);if(!pool.length)return null;
  const curId=decks[cur]?.song?.id,lp=R.lastPlayed||{};
@@ -531,8 +544,8 @@ function pick(target,en,rest){
  if(!rest&&!cand.some(s=>(s.energy||2)===en)){const n=R.setlist.length;cand=cand.concat(base.filter(s=>(s.energy||2)===en&&s.id!==curId&&!cand.includes(s)&&!((s.id in lp)&&lp[s.id]>=n-3)))}
  if(!cand.length)cand=base;
  let best=null,bs=1e9;
- for(const s of cand){const dev=rest?0:Math.abs(target/effBpm(s.bpm,target)-1);
-  const sc=dev*20+(dev>lim()?5:0)+Math.abs((s.energy||2)-en)*1.2+Math.random()*0.6;
+ for(const s of cand){const rr=target/effBpm(s.bpm,target),dev=rest?0:Math.abs(rr-1);
+  const sc=dev*20+(!rest&&!rateOK(rr)?5:0)+Math.abs((s.energy||2)-en)*1.2+Math.random()*0.6;
   if(sc<bs){bs=sc;best=s}}
  return best;
 }
@@ -542,7 +555,7 @@ function nextSong(reason,needFit){
  let en=HIGH[reason]??(paceEnergy()||[2,2,3][R.normIdx++%3]);
  if(reason==='ブースト')target=Math.round((R.cadSm||P('startBpm'))+4);
  /* チャレンジは、テンポを上げていく余裕がある曲を選ぶ（真ん中の段に合う曲） */
- const pickT=reason==='チャレンジ'&&R.chal?R.chal.base+S.chalStep*Math.ceil(S.chalMax/2):target;
+ const pickT=reason==='チャレンジ'&&R.chal?(S.xfade&&S.onlyFaster?R.chal.base:R.chal.base+S.chalStep*Math.ceil(S.chalMax/2)):target;
  if(reason==='チャレンジ'&&R.chal)target=R.chal.base;
  const s=pick(pickT,en,reason==='休憩');
  if(!s){msg('BPMが設定された曲がありません');return false}
@@ -745,13 +758,20 @@ function chalTick(now){
  if(C.phase==='intro'){if(now>=C.dropAt){C.phase='step';C.step=1;C.target=C.base+S.chalStep;C.stepStart=now;blip()}return}
  const el=now-C.stepStart;
  if(el>=6&&R.cad>0)C.samples.push(R.cad);
+ /* 今届いているか（直近数秒のピッチ）を音で知らせる */
+ if(R.cad>0)C.rc=C.rc?C.rc+0.5*(R.cad-C.rc):R.cad;
+ const ok=(C.rc||0)>=C.target-2;C.okLive=ok;
+ if(el>=3&&ok&&!C.okNow){C.okNow=true;okSound()}
+ if(!ok)C.okNow=false;
+ if(S.chalGuide&&(el<4||!ok))guideClicks(C);else C.nextClick=null;
  if(el>=S.chalStepSec){
   const avg=C.samples.length?C.samples.reduce((a,b)=>a+b,0)/C.samples.length:0;C.samples=[];
   const ok=avg>=C.target-2;C.log.push({target:C.target,avg:Math.round(avg),ok});
   if(!ok){endChal(false);return}
   C.cleared++;R.fire=Math.min(100,R.fire+(S.fire?6:0));
   if(C.step>=S.chalMax){endChal(false);return}
-  C.step++;C.target=C.base+C.step*S.chalStep;C.stepStart=now;blip();
+  chime([880,1320,1760]);say(`${C.step}段クリア`);
+  C.step++;C.target=C.base+C.step*S.chalStep;C.stepStart=now;C.okNow=false;C.nextClick=null;setTimeout(blip,1600);
  }
 }
 function events(now,dt){
@@ -779,7 +799,7 @@ function follow(dt,now){
  if(d.a.duration&&isFinite(d.a.duration)&&!d.ending&&(d.a.duration-d.a.currentTime)/rate<4){d.ending=true;nextSong(contReason(now));return}
  const e=R.setlist[R.setlist.length-1];
  if(R.paused||!R.cadSm)return;
- const want=targetBpm(now)/d.eff,cl=clamp(want,1-lim(),1+lim()),step=0.006*Math.min(dt,3);
+ const want=targetBpm(now)/d.eff,cl=clamp(want,loR(),hiR()),step=0.006*Math.min(dt,3);
  let nr=rate;
  if(S.stable&&engine!=='wa'){if(Math.abs(cl-rate)>=0.01&&now-d.lastRate>=5){nr=Math.round(cl*100)/100;dlog(`${d.n} 調整 ${rate.toFixed(2)}→${nr.toFixed(2)}（ピッチ${Math.round(R.cadSm)}）`);d.rate=nr;d.a.playbackRate=nr;d.lastRate=now}}
  else if(engine==='wa'){/* フェード用エンジン：細かく動かしすぎると雑音のもとになるので、0.4%以上ずれたときだけ、2秒以上あけて動かす */
@@ -789,7 +809,7 @@ function follow(dt,now){
  /* シンクロ率：ピッチと流れている曲のテンポの近さ（1%以内で100%、5%ずれで0%） */
  {const pb=d.eff*nr,df=Math.abs(R.cadSm/pb-1),sc=clamp((0.05-df)/0.04,0,1);R.syncNow=R.syncNow==null?sc:R.syncNow+0.3*(sc-R.syncNow);
   if(e&&inMain()){e.ss=(e.ss||0)+sc;e.sn=(e.sn||0)+1}if(inMain()){R.syncSum+=sc;R.syncN++}}
- if(R.cad>0&&Math.abs(want-1)>lim()+0.01)R.drift+=dt;else R.drift=0;
+ if(R.cad>0&&!rateOK(want,0.01))R.drift+=dt;else R.drift=0;
  if(R.chal)R.drift=0;
  if(R.drift>=15){R.drift=0;if(now-R.lastAuto>=45&&nextSong('テンポ変化',true))R.lastAuto=now}
 }
@@ -833,7 +853,7 @@ function render(){
   setT('fireTxt',!R.active?'テンポに合わせて走ると育ちます':R.paused?'休憩中は少しずつ小さくなります':R.syncNow>=0.9?'よく燃えています':R.syncNow>=0.7?'くすぶり気味':'消えそう！テンポを合わせて')}
  {const C=R.active&&R.chal;$('chalBox').hidden=!C;
   if(C){setH('chalDots',Array.from({length:S.chalMax},(_,i)=>`<span class="dot ${i<C.cleared?'ok':i===C.step-1&&C.phase==='step'?'now':''}"></span>`).join(''));
-   setT('chalInfo',C.phase==='intro'?`まもなくスタート（基準 ${C.base}）`:`${C.step}段目　目標 ${C.target}　あなた ${R.cad>0?Math.round(R.cad):'--'}　残り${Math.max(0,Math.ceil(S.chalStepSec-(now-C.stepStart)))}秒`)}}
+   setT('chalInfo',C.phase==='intro'?`まもなくスタート（基準 ${C.base}）`:`${C.step}段目　目標 ${C.target}　あなた ${R.cad>0?Math.round(R.cad):'--'} ${C.okLive?'✓':'↑もっと速く'}　残り${Math.max(0,Math.ceil(S.chalStepSec-(now-C.stepStart)))}秒`)}}
  {let gl='';if(R.active&&R.ghost&&S.ghost&&R.started){const gd=ghostD(mainT());gl=gd==null?'ゴースト：前回の記録の時間を超えました':`ゴースト：${mainD()-gd>=0?'+':'−'}${Math.abs(Math.round(mainD()-gd))}m（前回 ${dlabel(R.ghost.start)}）`}
   else if(R.active&&S.ghost&&!R.ghost)gl='ゴースト：前回の記録がまだありません';setT('ghostLine',gl)}
  setT('nReason',R.reason||'待機中');{const c='tag '+(RC[R.reason]||'');if(_v.rc!==c){_v.rc=c;$('nReason').className=c}}
